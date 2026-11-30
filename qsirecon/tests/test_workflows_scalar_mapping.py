@@ -7,7 +7,7 @@ from bids.layout import BIDSLayout
 from nipype.interfaces.base import isdefined
 
 from qsirecon import config
-from qsirecon.interfaces.bids import DerivativesDataSink, get_recon_output_name
+from qsirecon.interfaces.bids import GRID_ENTITIES, DerivativesDataSink, get_recon_output_name
 from qsirecon.interfaces.interchange import recon_workflow_input_fields
 from qsirecon.tests.test_workflows_anatomical import _unconnected_mandatory_inputs
 from qsirecon.workflows.recon.scalar_mapping import (
@@ -98,6 +98,8 @@ def test_scalar_to_template_wf_default_space(tmp_path, monkeypatch, xfms):
 
     ds_scalar = wf.get_node('scalar_output_MNI152NLin2009cAsym_wf').get_node('ds_scalar')
     assert not isdefined(ds_scalar.inputs.res)
+    # The res of the input DWI describes its grid, not the template's
+    assert 'res' in ds_scalar.inputs.dismiss_entities
     assert ds_scalar.inputs.base_directory.endswith('qsirecon-DIPYDKI')
 
     assert len([name for name in wf.list_node_names() if 'template_mapper' in name]) == 1
@@ -242,16 +244,23 @@ def _write_scalar(path):
     return str(path)
 
 
-def _sink_scalar(tmp_path, source_name, **entities):
-    """Write a scalar map the way ``init_scalar_output_wf`` does, and return its name."""
+def _sink_scalar(tmp_path, source_name, on_source_grid=None, **entities):
+    """Write a scalar map the way ``init_scalar_output_wf`` does, and return its name.
+
+    Maps in a template space (``space`` other than ``ACPC``) are resampled, so they drop
+    the grid entities of the source, unless ``on_source_grid`` says otherwise.
+    """
     in_file = _write_scalar(tmp_path / 'scalar.nii.gz')
     source_file = tmp_path / 'in' / 'sub-01' / 'ses-1' / 'dwi' / source_name
     source_file.parent.mkdir(parents=True, exist_ok=True)
     source_file.touch()
 
+    if on_source_grid is None:
+        on_source_grid = entities.get('space', 'ACPC') == 'ACPC'
+
     sink = DerivativesDataSink(
         base_directory=str(tmp_path / 'out'),
-        dismiss_entities=['desc'],
+        dismiss_entities=['desc'] if on_source_grid else ['desc', *GRID_ENTITIES],
         datatype='dwi',
         suffix='dwimap',
         extension='nii.gz',
@@ -264,8 +273,6 @@ def _sink_scalar(tmp_path, source_name, **entities):
     result = sink.run(cwd=str(tmp_path))
     out_file = result.outputs.out_file
     assert '/sub-01/ses-1/dwi/' in out_file.replace('\\', '/')
-    # The override of dismiss_entities does not outlive the run
-    assert sink.inputs.dismiss_entities == ['desc']
     return out_file.replace('\\', '/').rsplit('/', 1)[-1]
 
 
@@ -316,7 +323,7 @@ def test_scalar_output_wf_writes_res(tmp_path, res, expected):
     source_file.parent.mkdir(parents=True)
     source_file.touch()
 
-    wf = init_scalar_output_wf(name='scalar_output_wf', res=res)
+    wf = init_scalar_output_wf(name='scalar_output_wf', on_source_grid=False, res=res)
     wf.base_dir = str(tmp_path / 'work')
     wf.inputs.inputnode.source_file = str(source_file)
     wf.inputs.inputnode.space = 'MNI152NLin6Asym'
@@ -335,12 +342,39 @@ def test_scalar_output_wf_writes_res(tmp_path, res, expected):
     assert written == [expected.format('fa'), expected.format('md')]
 
 
-def test_scalar_filenames_never_inherit_res(tmp_path, monkeypatch):
-    """A res- in the name of the input DWI is not passed on to any output."""
+def test_scalar_output_wf_source_grid_res(tmp_path):
+    """Maps on the grid of the DWI keep its res-; a res can only be set for resampled maps."""
+    from qsirecon.workflows.recon.utils import init_scalar_output_wf
+
+    wf = init_scalar_output_wf(name='scalar_output_wf')
+    ds_scalar = wf.get_node('ds_scalar')
+    assert ds_scalar.inputs.dismiss_entities == ['desc']
+    assert not isdefined(ds_scalar.inputs.res)
+
+    with pytest.raises(ValueError, match='only be set for maps resampled'):
+        init_scalar_output_wf(name='scalar_output_wf', res='2mm')
+
+
+def test_scalar_filenames_res_inheritance(tmp_path, monkeypatch):
+    """A res- in the name of the input DWI is kept on its grid and dropped in templates.
+
+    QSIPrep >= 26.2 names every preprocessed DWI with the resolution it was resampled to,
+    and may write one DWI at several resolutions. Outputs on the DWI's grid keep that
+    res- so they do not overwrite each other.
+    """
     source_name = 'sub-01_ses-1_space-ACPC_res-1p7mm_desc-preproc_dwi.nii.gz'
 
-    # In the space of the DWI, as before the res entity was added to the path patterns
+    # In the space of the DWI
     assert _sink_scalar(tmp_path, source_name) == (
+        'sub-01_ses-1_space-ACPC_res-1p7mm_model-dki_param-fa_dwimap.nii.gz'
+    )
+    # Two resolutions of one DWI get different names
+    other_name = source_name.replace('res-1p7mm', 'res-2mm')
+    assert _sink_scalar(tmp_path, other_name) == (
+        'sub-01_ses-1_space-ACPC_res-2mm_model-dki_param-fa_dwimap.nii.gz'
+    )
+    # A DWI without res-, from older QSIPrep or res-native, is named as before
+    assert _sink_scalar(tmp_path, DWI_NAME) == (
         'sub-01_ses-1_space-ACPC_model-dki_param-fa_dwimap.nii.gz'
     )
     # In a template space requested without a resolution
@@ -352,7 +386,7 @@ def test_scalar_filenames_never_inherit_res(tmp_path, monkeypatch):
         'sub-01_ses-1_space-MNI152NLin2009cAsym_res-2_model-dki_param-fa_dwimap.nii.gz'
     )
 
-    # The tables named with get_recon_output_name follow the same rule
+    # The tables named with get_recon_output_name are on the DWI's grid too
     bids_dir = tmp_path / 'layout'
     bids_dir.mkdir()
     layout = BIDSLayout(bids_dir, validate=False, config=['bids', 'derivatives'])
@@ -365,5 +399,5 @@ def test_scalar_filenames_never_inherit_res(tmp_path, monkeypatch):
         dismiss_entities=['desc'],
     )
     assert out_name.replace('\\', '/').endswith(
-        '/sub-01/ses-1/dwi/sub-01_ses-1_space-ACPC_seg-AAL116_scalarstats.tsv'
+        '/sub-01/ses-1/dwi/sub-01_ses-1_space-ACPC_res-1p7mm_seg-AAL116_scalarstats.tsv'
     )

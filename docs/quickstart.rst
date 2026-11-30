@@ -151,8 +151,14 @@ sit side by side::
     sub-01_space-MNI152NLin6Asym_model-dki_param-fa_dwimap.nii.gz
 
 A space that is requested without a resolution has no ``res`` entity in its file names.
-A ``res`` entity in the name of the preprocessed DWI is never carried over to the
-outputs, since it describes the grid of the input data.
+A ``res`` entity in the name of the preprocessed DWI, which *QSIPrep* 26.2 and later
+writes (for example ``space-ACPC_res-nativemin``), is not carried over to the
+template-space maps, since it describes the grid of the input data.
+It is kept in the names of the outputs on that grid, so the outputs of DWIs preprocessed
+at two resolutions do not overwrite each other::
+
+    sub-01_space-ACPC_res-2mm_model-dki_param-fa_dwimap.nii.gz
+    sub-01_space-ACPC_res-1p5mm_model-dki_param-fa_dwimap.nii.gz
 
 Cohorts
 =======

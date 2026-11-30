@@ -278,6 +278,7 @@ def init_scalar_to_template_wf(
         )
         scalar_output_wf = init_scalar_output_wf(
             name=f'scalar_output_{label}_wf',
+            on_source_grid=False,
             res=output_space.res_label,
         )
         workflow.connect([
