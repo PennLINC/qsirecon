@@ -114,6 +114,51 @@ class SpaceSpec:
         return ':'.join(parts)
 
 
+def split_template_label(name: str) -> tuple[str, str | None]:
+    """Split a ``from-``/``to-`` label such as ``MNIInfant+2`` into template and cohort.
+
+    Transform labels carry the cohort inline because they have nowhere else to put it.
+    File names in a template space carry it as a separate ``cohort-`` entity
+    (``space-MNIInfant_cohort-2``), since ``+`` is not allowed in a BIDS label.
+
+    Parameters
+    ----------
+    name : :obj:`str`
+        The label, with or without a cohort.
+
+    Returns
+    -------
+    template : :obj:`str`
+        The TemplateFlow template name.
+    cohort : :obj:`str` or None
+        The cohort, or None if the label has none.
+    """
+    template, _, cohort = name.partition('+')
+    return template, cohort or None
+
+
+def preference_rank(name: str, preferred) -> int:
+    """Rank a template label by the first of ``preferred`` it matches.
+
+    Parameters
+    ----------
+    name : :obj:`str`
+        A template label such as ``MNI152NLin2009cAsym`` or ``MNIInfant+2``.
+    preferred : :obj:`list` of :class:`SpaceSpec`
+        Spaces in order of preference, such as the requested output spaces.
+
+    Returns
+    -------
+    :obj:`int`
+        The index of the first spec that matches ``name``, or ``len(preferred)`` if none
+        does, so that lower is better.
+    """
+    for index, spec in enumerate(preferred):
+        if spec.matches(name):
+            return index
+    return len(preferred)
+
+
 def _templates() -> list:
     from templateflow.conf import TF_LAYOUT
 

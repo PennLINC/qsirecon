@@ -14,7 +14,7 @@ LOGGER = logging.getLogger('nipype.interface')
 DEFAULT_ATLAS_TEMPLATE = 'MNI152NLin2009cAsym'
 
 
-def collect_atlases(datasets, atlases, bids_filters={}, xfm_edges=None):
+def collect_atlases(datasets, atlases, bids_filters={}, xfm_edges=None, preferred_spaces=None):
     """Collect atlases from a list of BIDS-Atlas datasets.
 
     Selection of labels files and metadata does not leverage the inheritance principle.
@@ -27,8 +27,11 @@ def collect_atlases(datasets, atlases, bids_filters={}, xfm_edges=None):
     A template the input dataset was normalized to is one transform away.
     Any other template is reached through TemplateFlow's template-to-template transforms,
     which are downloaded, and a warning names the chain.
-    Between equally long chains, a copy in the same template as the one the input dataset
-    was normalized to (in a different cohort) is preferred.
+    Between equally long chains, a copy in one of ``preferred_spaces`` (the requested
+    output spaces) is preferred, in their order, then a copy in the same template as the
+    one the input dataset was normalized to (in a different cohort).
+    So infant data normalized to both MNIInfant and MNI152NLin2009cAsym take the MNIInfant
+    copy of an atlas when MNIInfant is the requested output space.
 
     Parameters
     ----------
@@ -44,6 +47,9 @@ def collect_atlases(datasets, atlases, bids_filters={}, xfm_edges=None):
         The template transforms in the input dataset.
         If None, no transforms are looked for and, unless ``bids_filters`` names a
         template, atlases are taken from MNI152NLin2009cAsym.
+    preferred_spaces : :obj:`list` of :class:`~qsirecon.utils.spaces.SpaceSpec`, optional
+        Spaces whose copies of an atlas win a tie between equally long chains of
+        transforms, in order of preference. Only used with ``xfm_edges``.
 
     Returns
     -------
@@ -142,7 +148,7 @@ def collect_atlases(datasets, atlases, bids_filters={}, xfm_edges=None):
                 LOGGER.warning(f'{atlas} is available in {", ".join(spaces)}. Using {space}.')
         else:
             try:
-                chain = _chain_atlas_to_anat(atlas, spaces, xfm_edges)
+                chain = _chain_atlas_to_anat(atlas, spaces, xfm_edges, preferred_spaces)
             except ValueError as exc:
                 errors.append(str(exc))
                 continue
@@ -204,7 +210,7 @@ def _atlas_space(atlas_file):
     return f'{template}+{cohort}' if cohort else template
 
 
-def _chain_atlas_to_anat(atlas, spaces, xfm_edges):
+def _chain_atlas_to_anat(atlas, spaces, xfm_edges, preferred_spaces=None):
     """Choose which copy of an atlas to use, and the transforms that bring it to the anatomy.
 
     Parameters
@@ -215,6 +221,8 @@ def _chain_atlas_to_anat(atlas, spaces, xfm_edges):
         The spaces the atlas is available in.
     xfm_edges : :obj:`list` of :class:`~qsirecon.utils.transforms.Xfm`
         The template transforms in the input dataset.
+    preferred_spaces : :obj:`list` of :class:`~qsirecon.utils.spaces.SpaceSpec`, optional
+        Spaces whose copies win a tie between equally long chains, in order of preference.
 
     Returns
     -------
@@ -227,6 +235,7 @@ def _chain_atlas_to_anat(atlas, spaces, xfm_edges):
     ValueError
         If no copy of the atlas can be brought into the anatomical space.
     """
+    from qsirecon.utils.spaces import preference_rank
     from qsirecon.utils.transforms import (
         ANAT_SPACE,
         NoTransformChainError,
@@ -268,10 +277,12 @@ def _chain_atlas_to_anat(atlas, spaces, xfm_edges):
         )
 
     normalized_templates = {name.partition('+')[0] for name in normalized_to}
+    preferred_spaces = list(preferred_spaces or [])
     space = min(
         paths,
         key=lambda name: (
             len(paths[name]),
+            preference_rank(name, preferred_spaces),
             name.partition('+')[0] not in normalized_templates,
             name,
         ),

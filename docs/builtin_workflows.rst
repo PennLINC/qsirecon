@@ -866,6 +866,12 @@ already exist:
   through.
   Between equally long chains, a copy in another cohort of the template the data were
   normalized to is preferred.
+- Between equally long chains, in either case, a copy in the space requested with
+  ``--output-spaces`` wins.
+  For example, *QSIPrep* run with ``--infant`` and its default output spaces writes
+  transforms for both ``MNI152NLin2009cAsym`` and ``MNIInfant``, so both copies of an atlas
+  are one transform away; ``--output-spaces MNIInfant:cohort-auto`` selects the
+  ``MNIInfant`` copy.
 - If no chain of transforms reaches any copy of the atlas, *QSIRecon* stops with an error.
 
 Atlases requested together may come from different templates.
