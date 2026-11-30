@@ -86,6 +86,7 @@ def init_single_subject_recon_wf(subject_id):
     from ..interfaces.reports import AboutSummary, SubjectSummary
     from ..utils.atlases import collect_atlases
     from ..utils.bids import collect_anatomical_data
+    from ..utils.spaces import describe_template_decision
     from .recon.anatomical import (
         init_dwi_recon_anatomical_workflow,
         init_highres_recon_anatomical_wf,
@@ -258,6 +259,18 @@ to workflows in *QSIRecon*'s documentation]\
 
     config.loggers.workflow.info(f'Found {len(anat_input_files)} high-res anatomicals to process')
 
+    # Each template-space grid is made from one preprocessed DWI only, the one with the
+    # highest resolution, when QSIPrep wrote a DWI at several resolutions.
+    template_plans = {}
+    template_decisions = []
+    if any(node.get('action') == 'template_map' for node in spec.get('nodes', [])):
+        template_plans, template_decisions = _plan_template_sources(
+            dwis_and_anats,
+            highres_anat_statuses,
+        )
+        for decision in template_decisions:
+            config.loggers.workflow.log(25, describe_template_decision(decision))
+
     # create a processing pipeline for the dwis in each session
     dwi_recon_wfs = {}
     dwi_anat_wfs = {}
@@ -289,6 +302,10 @@ to workflows in *QSIRecon*'s documentation]\
             'dwi_metadata': config.execution.layout.get_metadata(dwi_file),
             **dwi_available_anatomical_data,
         }
+        # The template spaces this DWI's scalar maps are warped to, and those made from
+        # another resolution of the same DWI instead
+        inputs_dict.update(template_plans.get(dwi_file, {}))
+
         # Load bval file and determine number of shells
         bval_file = config.execution.layout.get_bval(dwi_file)
         shell_scheme = _classify_shell_scheme(bval_file, 5)
@@ -357,6 +374,7 @@ to workflows in *QSIRecon*'s documentation]\
             subjects_dir=config.execution.fs_subjects_dir,
             std_spaces=_summarize_output_spaces(highres_anat_statuses.values()),
             nstd_spaces=[],
+            template_sources=[describe_template_decision(d) for d in template_decisions],
             dwi=dwi_files,
             t1w=t1w_files,
             t2w=t2w_files,
@@ -445,6 +463,51 @@ def _summarize_output_spaces(statuses):
             names.append(name)
 
     return names
+
+
+def _plan_template_sources(dwis_and_anats, statuses):
+    """Choose which preprocessed DWI each template-space output grid is made from.
+
+    DWIs that differ only in their ``res`` entity, such as the ``res-nativemin`` and
+    ``res-2mm`` outputs QSIPrep wrote for one acquisition, are compared by the voxel size
+    in their headers. See :func:`~qsirecon.utils.spaces.assign_template_sources`.
+
+    Parameters
+    ----------
+    dwis_and_anats : :obj:`list` of :obj:`tuple`
+        The subject's DWIs, as :obj:`bids.layout.BIDSFile`, each with its anatomical image.
+    statuses : :obj:`dict`
+        The anatomical status of each anatomical workflow, by its key
+        (:func:`_get_anat_key`), with the output spaces resolved for it.
+
+    Returns
+    -------
+    plans : :obj:`dict`
+        By DWI path, the ``output_space_xfms`` and ``template_map_skipped`` entries of
+        its ``inputs_dict``.
+    decisions : :obj:`list` of :obj:`dict`
+        One entry per output that more than one DWI or output space could have made.
+    """
+    import nibabel as nb
+
+    from ..utils.spaces import assign_template_sources
+
+    dwis = []
+    for dwi_input, anat_input in dwis_and_anats:
+        status = statuses[_get_anat_key(dwi_input, anat_input)]
+        group = tuple(
+            sorted((key, str(value)) for key, value in dwi_input.entities.items() if key != 'res')
+        )
+        dwis.append(
+            {
+                'path': dwi_input.path,
+                'group': group,
+                'zooms': nb.load(dwi_input.path).header.get_zooms()[:3],
+                'output_space_xfms': status.get('output_space_xfms') or [],
+            }
+        )
+
+    return assign_template_sources(dwis)
 
 
 def _get_wf_name(dwi_file):

@@ -7,6 +7,7 @@ Interfaces to generate reportlets
 
 """
 
+import html
 import json
 import os.path as op
 import time
@@ -40,8 +41,15 @@ SUBJECT_TEMPLATE = """\
 \t\t<li>Diffusion-weighted series: {n_dwi:d}</li>
 \t\t<li>Standard output spaces: {std_spaces}</li>
 \t\t<li>Non-standard output spaces: {nstd_spaces}</li>
-\t\t<li>FreeSurfer reconstruction: {freesurfer_status}</li>
+{template_sources}\t\t<li>FreeSurfer reconstruction: {freesurfer_status}</li>
 \t</ul>
+"""
+
+TEMPLATE_SOURCES_TEMPLATE = """\
+\t\t<li>Template-space maps made from one of several inputs:
+\t\t\t<ul>
+{items}\t\t\t</ul>
+\t\t</li>
 """
 
 ABOUT_TEMPLATE = """\t<ul>
@@ -118,6 +126,13 @@ class SubjectSummaryInputSpec(BaseInterfaceInputSpec):
     )
     std_spaces = traits.List(Str, desc='list of standard spaces')
     nstd_spaces = traits.List(Str, desc='list of non-standard spaces')
+    template_sources = traits.List(
+        Str,
+        desc=(
+            'Which preprocessed DWI each template-space output was made from, when '
+            'several resolutions of one DWI could have made it'
+        ),
+    )
 
 
 class SubjectSummaryOutputSpec(SummaryOutputSpec):
@@ -152,12 +167,20 @@ class SubjectSummary(SummaryInterface):
         dwi_series = self.inputs.dwi if isdefined(self.inputs.dwi) else []
         dwi_series = [s[0] if isinstance(s, list) else s for s in dwi_series]
 
+        template_sources = ''
+        if self.inputs.template_sources:
+            items = ''.join(
+                f'\t\t\t\t<li>{html.escape(text)}</li>\n' for text in self.inputs.template_sources
+            )
+            template_sources = TEMPLATE_SOURCES_TEMPLATE.format(items=items)
+
         return SUBJECT_TEMPLATE.format(
             subject_id=self.inputs.subject_id,
             anat_summary=anat_summary,
             n_dwi=len(dwi_series),
             std_spaces=', '.join(self.inputs.std_spaces),
             nstd_spaces=', '.join(self.inputs.nstd_spaces),
+            template_sources=template_sources,
             freesurfer_status=freesurfer_status,
         )
 

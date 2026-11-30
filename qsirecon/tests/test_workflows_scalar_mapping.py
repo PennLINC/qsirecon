@@ -417,3 +417,73 @@ def test_scalar_filenames_res_inheritance(tmp_path, monkeypatch):
     assert out_name.replace('\\', '/').endswith(
         '/sub-01/ses-1/dwi/sub-01_ses-1_space-ACPC_res-1p7mm_seg-AAL116_scalarstats.tsv'
     )
+
+
+def _build_planned(tmp_path, monkeypatch, output_space_xfms, skipped=()):
+    """Build the workflow with the inputs the subject workflow plans for one DWI."""
+    monkeypatch.setattr(config.execution, 'output_dir', tmp_path / 'out')
+    return init_scalar_to_template_wf(
+        inputs_dict={
+            'dwi_file': str(tmp_path / DWI_NAME),
+            'has_qsiprep_anat_transforms': True,
+            'output_space_xfms': output_space_xfms,
+            'template_map_skipped': list(skipped),
+        },
+        name='template_map',
+        qsirecon_suffix='DIPYDKI',
+    )
+
+
+def test_scalar_to_template_wf_planned_grid(tmp_path, monkeypatch, xfms):
+    """A space without a resolution uses the voxel size planned from the DWI, and its name."""
+    space_xfms = _space_xfms('MNI152NLin2009cAsym', 'MNI152NLin2009cAsym', xfms['adult'])
+    space_xfms.update({'res': '1p7mm', 'grid_zooms': (1.7, 1.7, 1.7)})
+    wf = _build_planned(tmp_path, monkeypatch, [space_xfms])
+
+    grid_wf = wf.get_node('output_grid_MNI152NLin2009cAsym_wf')
+    assert grid_wf.get_node('voxel_size_chooser') is None
+    assert grid_wf.get_node('resample_to_voxel_size').inputs.voxel_size == (1.7, 1.7, 1.7)
+
+    ds_scalar = wf.get_node('scalar_output_MNI152NLin2009cAsym_wf').get_node('ds_scalar')
+    assert ds_scalar.inputs.res == '1p7mm'
+    assert wf.__desc__ == (
+        'Scalar NIfTI files were warped to MNI152NLin2009cAsym template space, '
+        'with 1.7 mm isotropic voxels, the smallest voxel dimension of the preprocessed DWI.'
+    )
+
+
+SKIPPED = {
+    'output': 'space-MNI152NLin2009cAsym_res-2mm',
+    'source': 'sub-01_ses-1_space-ACPC_res-nativemin_desc-preproc_dwi.nii.gz',
+    'reason': 'it is the input with the highest resolution (1.7 mm isotropic voxels)',
+}
+
+
+def test_scalar_to_template_wf_made_from_another_input(tmp_path, monkeypatch):
+    """A DWI whose template outputs are all made from another resolution makes none."""
+    wf = _build_planned(tmp_path, monkeypatch, [], skipped=[SKIPPED])
+
+    assert not [name for name in wf.list_node_names() if 'template_mapper' in name]
+    assert wf.get_node('outputnode').inputs.template_scalars == []
+    assert wf.__desc__ == (
+        'Scalar maps in space-MNI152NLin2009cAsym_res-2mm were not made from this DWI, but '
+        'from sub-01_ses-1_space-ACPC_res-nativemin_desc-preproc_dwi.nii.gz, another '
+        'resolution of the same data, because it is the input with the highest resolution '
+        '(1.7 mm isotropic voxels).'
+    )
+
+
+def test_scalar_to_template_wf_some_made_from_another_input(tmp_path, monkeypatch, xfms):
+    """The outputs this DWI makes and those made from another input are both described."""
+    space_xfms = _space_xfms('MNI152NLin2009cAsym:res-1', 'MNI152NLin2009cAsym', xfms['adult'])
+    space_xfms['res'] = '1'
+    wf = _build_planned(tmp_path, monkeypatch, [space_xfms], skipped=[SKIPPED])
+
+    assert [name for name in wf.list_node_names() if name.startswith('template_mapper')] == [
+        'template_mapper_MNI152NLin2009cAsym_res_1'
+    ]
+    assert wf.__desc__.startswith(
+        'Scalar NIfTI files were warped to MNI152NLin2009cAsym template space, '
+        "on the template's res-1 grid. Scalar maps in space-MNI152NLin2009cAsym_res-2mm "
+        'were not made from this DWI'
+    )

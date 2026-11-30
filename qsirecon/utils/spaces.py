@@ -20,7 +20,10 @@ resolutions of one space, may be requested: scalar maps are written in each.
   fetched at that resolution and its voxel size is kept.
 
 Without a ``res-``, the template-space grid takes the smallest voxel dimension of the
-preprocessed DWI.
+preprocessed DWI, and the files are named with that size (``res-1p7mm``).
+
+When QSIPrep wrote one DWI at several resolutions, each template grid is made from one
+of them only, the one with the highest resolution (:func:`assign_template_sources`).
 
 ``cohort-auto`` selects whichever cohort the input dataset's transforms were
 estimated with, since QSIPrep is the one that chooses a cohort from the
@@ -98,10 +101,11 @@ class SpaceSpec:
 
     @property
     def res_label(self) -> str | None:
-        """The value of the ``res`` entity in the names of outputs in this space.
+        """The requested resolution, as the ``res`` entity of outputs in this space.
 
-        An output carries ``res-`` whenever a resolution was requested for its space,
-        and none when the voxel size was left to follow the preprocessed DWI.
+        None when the voxel size was left to follow the preprocessed DWI. Those outputs
+        are named with the voxel size of their DWI instead, which is only known per DWI
+        (:func:`assign_template_sources`).
         """
         if self.resolution is None:
             return None
@@ -411,3 +415,187 @@ def format_zooms(zooms) -> str:
     if len(set(zooms)) == 1:
         return f'{float(zooms[0]):g} mm isotropic'
     return ' x '.join(f'{float(value):g}' for value in zooms) + ' mm'
+
+
+def _round_zooms(zooms) -> tuple:
+    """Round a voxel size to 0.01 mm, so that float noise in headers does not count."""
+    return tuple(round(float(value), 2) for value in zooms[:3])
+
+
+def describe_template_output(space: str, res: str | None) -> str:
+    """Name a template-space output the way its files are named: ``space-X_cohort-N_res-R``."""
+    template, cohort = split_template_label(space)
+    name = f'space-{template}'
+    if cohort:
+        name += f'_cohort-{cohort}'
+
+    if res:
+        name += f'_res-{res}'
+    return name
+
+
+def assign_template_sources(dwis) -> tuple[dict, list]:
+    """Choose which preprocessed DWI each template-space output grid is made from.
+
+    QSIPrep can write one DWI at several resolutions (``res-nativemin``, ``res-2mm``, ...),
+    and QSIRecon reconstructs each of them. Scalar maps from several of them must not be
+    resampled onto the same template grid: they would be written to the same file, and
+    they are not useful side by side. So each template grid is made from one input only:
+
+    * DWIs that differ only in their ``res`` entity form a group;
+    * within a group, the outputs of every DWI and output space are keyed by their
+      template and grid, which is the requested resolution, or the smallest voxel
+      dimension of the DWI when no resolution was requested;
+    * an output that several DWIs of a group would make is made from the one with the
+      highest resolution (the smallest voxel volume), and among equal voxel volumes,
+      from the first file name in alphabetical order;
+    * an output that two requested spaces would make from the same DWI (for example
+      ``MNI152NLin2009cAsym`` and ``MNI152NLin2009cAsym:res-2mm`` for a 2 mm DWI) is
+      made once, for the space requested first.
+
+    Outputs in a space requested without a resolution are named with the voxel size
+    they get from their DWI (``res-1p7mm``), so outputs on different grids keep
+    different names.
+
+    Parameters
+    ----------
+    dwis : :obj:`list` of :obj:`dict`
+        One entry per preprocessed DWI, in any order, with the keys
+
+        - ``path``: the DWI file;
+        - ``group``: a hashable key shared by the DWIs that differ only in ``res``;
+        - ``zooms``: the voxel size of the DWI, in mm;
+        - ``output_space_xfms``: the output spaces resolved for the DWI, as returned by
+          :func:`~qsirecon.utils.bids.resolve_output_space_transforms`.
+
+    Returns
+    -------
+    plans : :obj:`dict`
+        For each DWI path, a dictionary with
+
+        - ``output_space_xfms``: the output spaces to make from this DWI, in the order
+          requested, each with ``res`` (the ``res`` entity of its files) and,
+          for a space requested without a resolution, ``grid_zooms`` (the voxel size
+          of its grid);
+        - ``template_map_skipped``: one dictionary per output space not made from this
+          DWI, with ``output`` (the output, named as in :func:`describe_template_output`),
+          ``source`` (the file it is made from instead) and ``reason`` (why).
+    decisions : :obj:`list` of :obj:`dict`
+        One entry per output that more than one DWI or space could have made, with
+        ``output``, ``chosen`` (the file name of the DWI it is made from),
+        ``chosen_token`` (the output space it is made for), ``skipped`` (the other DWIs
+        that would have made it), ``duplicate_requests`` (other output spaces that give
+        the chosen DWI the same grid) and ``reason`` (why ``chosen`` was chosen, or None
+        when no other DWI competed). :func:`describe_template_decision` explains one.
+    """
+    import os
+
+    candidates = {}
+    for dwi in dwis:
+        zooms = _round_zooms(dwi['zooms'])
+        volume = round(zooms[0] * zooms[1] * zooms[2], 4)
+        for order, space_xfms in enumerate(dwi['output_space_xfms']):
+            spec = SpaceSpec.from_token(space_xfms['token'])
+            entry = dict(space_xfms)
+            resolution = spec.resolution
+            if resolution is None:
+                grid_zooms = (min(zooms),) * 3
+                entry['grid_zooms'] = grid_zooms
+                entry['res'] = zooms_label(grid_zooms)
+                grid = ('mm', grid_zooms)
+            elif resolution.kind == 'mm':
+                entry['res'] = resolution.label
+                grid = ('mm', _round_zooms(resolution.zooms))
+            else:
+                entry['res'] = resolution.label
+                grid = ('label', resolution.label)
+
+            key = (dwi['group'], space_xfms['space'], grid)
+            candidates.setdefault(key, []).append(
+                {
+                    'path': dwi['path'],
+                    'name': os.path.basename(dwi['path']),
+                    'volume': volume,
+                    'zooms': zooms,
+                    'order': order,
+                    'entry': entry,
+                }
+            )
+
+    plans = {dwi['path']: {'output_space_xfms': [], 'template_map_skipped': []} for dwi in dwis}
+    kept = {path: [] for path in plans}
+    decisions = []
+    for options in candidates.values():
+        ranked = sorted(options, key=lambda opt: (opt['volume'], opt['name'], opt['order']))
+        chosen = ranked[0]
+        output = describe_template_output(chosen['entry']['space'], chosen['entry']['res'])
+        kept[chosen['path']].append((chosen['order'], chosen['entry']))
+        if len(ranked) == 1:
+            continue
+
+        # Other DWIs that would make this output, best first, and other requested
+        # spaces that give the chosen DWI the same grid
+        duplicates = [opt['entry']['token'] for opt in ranked if opt['path'] == chosen['path']]
+        losers = {}
+        for other in ranked:
+            if other['path'] != chosen['path']:
+                losers.setdefault(other['path'], other)
+
+        reason = None
+        if losers:
+            runner_up = next(iter(losers.values()))
+            if runner_up['volume'] == chosen['volume']:
+                reason = (
+                    'it comes first in alphabetical order among the inputs with the '
+                    f'highest resolution ({format_zooms(chosen["zooms"])} voxels)'
+                )
+            else:
+                reason = (
+                    'it is the input with the highest resolution '
+                    f'({format_zooms(chosen["zooms"])} voxels)'
+                )
+
+        for path in losers:
+            plans[path]['template_map_skipped'].append(
+                {'output': output, 'source': chosen['name'], 'reason': reason}
+            )
+
+        others = [other['name'] for other in losers.values()]
+        duplicates = duplicates[1:]
+
+        decisions.append(
+            {
+                'output': output,
+                'chosen': chosen['name'],
+                'chosen_token': chosen['entry']['token'],
+                'skipped': others,
+                'duplicate_requests': duplicates,
+                'reason': reason,
+            }
+        )
+
+    for path, entries in kept.items():
+        entries.sort(key=lambda item: item[0])
+        plans[path]['output_space_xfms'] = [entry for _, entry in entries]
+
+    return plans, decisions
+
+
+def describe_template_decision(decision: dict) -> str:
+    """Explain which DWI a template-space output is made from, for the log and report."""
+    text = f'{decision["output"]} maps are made from {decision["chosen"]} only'
+    if decision['skipped']:
+        text += (
+            f', because {decision["reason"]}. They are not made from '
+            f'{", ".join(decision["skipped"])}, which would give the same output.'
+        )
+    else:
+        text += '.'
+
+    if decision['duplicate_requests']:
+        requests = ', '.join([decision['chosen_token'], *decision['duplicate_requests']])
+        text += (
+            f' The output spaces {requests} give that input the same grid, so the maps '
+            f'are made once, for {decision["chosen_token"]}.'
+        )
+    return text

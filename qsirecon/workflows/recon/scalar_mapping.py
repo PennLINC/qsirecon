@@ -6,6 +6,7 @@ Summarize and Transform recon outputs
 
 import logging
 import re
+from dataclasses import replace
 
 import nipype.interfaces.utility as niu
 import nipype.pipeline.engine as pe
@@ -24,7 +25,7 @@ from ...interfaces.recon_scalars import (
 from ...interfaces.scalar_mapping import BundleMapper, TemplateMapper
 from ...interfaces.utils import SplitAtlasConfigs
 from ...utils.bids import clean_datasinks
-from ...utils.spaces import SpaceSpec, format_zooms, split_template_label
+from ...utils.spaces import Resolution, SpaceSpec, format_zooms, split_template_label
 from .anatomical import init_output_grid_wf
 from .utils import init_scalar_output_wf
 
@@ -188,11 +189,19 @@ def init_scalar_to_template_wf(
        (:func:`~qsirecon.workflows.recon.anatomical.init_output_grid_wf`);
     3. the scalar maps are resampled onto that grid with the transforms for the space,
        which are known when the workflow is built and set directly on the node; and
-    4. the resampled maps are written out with the ``space`` entity of the template and,
-       when a resolution was requested for the space, its ``res`` entity.
+    4. the resampled maps are written out with the ``space`` entity of the template and
+       a ``res`` entity: the requested resolution, or for a space requested without one,
+       the voxel size taken from the DWI (``res-1p7mm``).
 
     Nodes are named after the output space, for example
     ``template_mapper_MNI152NLin2009cAsym_res_2mm``.
+
+    When QSIPrep wrote this DWI at several resolutions, an output grid that more than one
+    of them would make is made only from the one with the highest resolution
+    (:func:`~qsirecon.utils.spaces.assign_template_sources`, called when the subject's
+    workflow is built). The outputs made from another input are listed in
+    ``inputs_dict['template_map_skipped']`` and named in the methods boilerplate; if that
+    leaves this DWI with none, the workflow makes nothing.
 
     Inputs
         recon_scalars
@@ -210,7 +219,8 @@ def init_scalar_to_template_wf(
 
     """
     output_space_xfms = inputs_dict.get('output_space_xfms') or []
-    if not inputs_dict.get('has_qsiprep_anat_transforms') or not output_space_xfms:
+    skipped = inputs_dict.get('template_map_skipped') or []
+    if not inputs_dict.get('has_qsiprep_anat_transforms') or not (output_space_xfms or skipped):
         raise ValueError(
             f'The "{name}" node (action: template_map) requires ACPC-to-template transforms '
             'from the preprocessed anatomical data, but none were found for '
@@ -220,7 +230,13 @@ def init_scalar_to_template_wf(
         )
 
     workflow = Workflow(name=name)
-    workflow.__desc__ = _describe_template_mapping(output_space_xfms)
+    desc = []
+    if output_space_xfms:
+        desc.append(_describe_template_mapping(output_space_xfms))
+
+    if skipped:
+        desc.append(_describe_skipped_outputs(skipped))
+    workflow.__desc__ = ' '.join(desc)
 
     inputnode = pe.Node(
         niu.IdentityInterface(
@@ -239,6 +255,13 @@ def init_scalar_to_template_wf(
         ),
         name='outputnode',
     )
+
+    if not output_space_xfms:
+        # Every template-space output of this DWI is made from another resolution of it
+        outputnode.inputs.template_scalars = []
+        outputnode.inputs.template_recon_scalars = []
+        workflow.add_nodes([inputnode, outputnode])
+        return clean_datasinks(workflow, qsirecon_suffix)
 
     n_spaces = len(output_space_xfms)
     # The outputs of every space are gathered into one list each
@@ -264,8 +287,21 @@ def init_scalar_to_template_wf(
                 resolution=output_space.templateflow_resolution,
             )
 
+        # A space requested without a resolution takes the voxel size chosen for this DWI
+        # when the workflow was planned, so the grid matches the res- in the file names
+        grid_space = output_space
+        if output_space.resolution is None and space_xfms.get('grid_zooms'):
+            grid_space = replace(
+                output_space,
+                resolution=Resolution(
+                    kind='mm',
+                    label=space_xfms['res'],
+                    zooms=tuple(space_xfms['grid_zooms']),
+                ),
+            )
+
         output_grid_wf = init_output_grid_wf(
-            output_space=output_space,
+            output_space=grid_space,
             name=f'output_grid_{label}_wf',
         )
         # The transform label carries the cohort inline (MNIInfant+2), but file names take
@@ -286,7 +322,7 @@ def init_scalar_to_template_wf(
         scalar_output_wf = init_scalar_output_wf(
             name=f'scalar_output_{label}_wf',
             on_source_grid=False,
-            res=output_space.res_label,
+            res=space_xfms.get('res', output_space.res_label),
             cohort=cohort,
         )
         workflow.connect([
@@ -348,10 +384,15 @@ def _init_template_nodes(workflow, template_name, resolution):
     return reorient_to_lps
 
 
-def _describe_grid(output_space):
+def _describe_grid(output_space, grid_zooms=None):
     """Describe the voxel size of an output space for the methods boilerplate."""
     resolution = output_space.resolution
     if resolution is None:
+        if grid_zooms:
+            return (
+                f'with {format_zooms(grid_zooms)} voxels, '
+                'the smallest voxel dimension of the preprocessed DWI'
+            )
         return 'at the smallest voxel dimension of the preprocessed DWI'
 
     if resolution.kind == 'label':
@@ -372,7 +413,9 @@ def _describe_template_mapping(output_space_xfms):
         template, cohort = split_template_label(space_xfms['space'])
         space = f'{template} (cohort {cohort})' if cohort else template
         output_space = SpaceSpec.from_token(space_xfms['token'])
-        grids.setdefault(space, []).append(_describe_grid(output_space))
+        grids.setdefault(space, []).append(
+            _describe_grid(output_space, space_xfms.get('grid_zooms'))
+        )
         if space_xfms.get('transform_path'):
             chains[space] = space_xfms['transform_path']
 
@@ -399,6 +442,28 @@ def _describe_template_mapping(output_space_xfms):
         )
 
     return desc
+
+
+def _describe_skipped_outputs(skipped):
+    """Name, for the methods boilerplate, the template outputs made from another input.
+
+    Parameters
+    ----------
+    skipped : :obj:`list` of :obj:`dict`
+        The ``template_map_skipped`` entries of a DWI, from
+        :func:`~qsirecon.utils.spaces.assign_template_sources`.
+    """
+    by_source = {}
+    for item in skipped:
+        key = (item['source'], item['reason'])
+        by_source.setdefault(key, []).append(item['output'])
+
+    sentences = [
+        f'Scalar maps in {", ".join(outputs)} were not made from this DWI, but from '
+        f'{source}, another resolution of the same data, because {reason}.'
+        for (source, reason), outputs in by_source.items()
+    ]
+    return ' '.join(sentences)
 
 
 def init_scalar_to_surface_wf(

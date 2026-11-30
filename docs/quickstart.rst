@@ -144,13 +144,14 @@ upsampled.
 
 A resolution is written to the names of the template-space scalar maps as the ``res``
 entity, exactly as it was requested, so that several resolutions of one template can
-sit side by side::
+sit side by side.
+A space that is requested without a resolution is named with the voxel size it took
+from the preprocessed DWI, as a physical size::
 
     sub-01_space-MNI152NLin2009cAsym_res-1_model-dki_param-fa_dwimap.nii.gz
     sub-01_space-MNI152NLin2009cAsym_res-2mm_model-dki_param-fa_dwimap.nii.gz
-    sub-01_space-MNI152NLin6Asym_model-dki_param-fa_dwimap.nii.gz
+    sub-01_space-MNI152NLin6Asym_res-1p7mm_model-dki_param-fa_dwimap.nii.gz
 
-A space that is requested without a resolution has no ``res`` entity in its file names.
 A ``res`` entity in the name of the preprocessed DWI, which *QSIPrep* 26.2 and later
 writes (for example ``space-ACPC_res-nativemin``), is not carried over to the
 template-space maps, since it describes the grid of the input data.
@@ -159,6 +160,36 @@ at two resolutions do not overwrite each other::
 
     sub-01_space-ACPC_res-2mm_model-dki_param-fa_dwimap.nii.gz
     sub-01_space-ACPC_res-1p5mm_model-dki_param-fa_dwimap.nii.gz
+
+DWIs preprocessed at several resolutions
+----------------------------------------
+
+*QSIPrep* can write one DWI at several resolutions
+(``--output-spaces acpc:res-nativemin acpc:res-2mm``), and *QSIRecon* reconstructs each
+of them.
+Their outputs on their own grids are all written, as above.
+In a template space, though, each grid is made from one of them only, since maps from
+several inputs on one grid would share a file name and are not useful side by side.
+The DWIs that differ only in their ``res`` entity are compared by the voxel size in
+their headers, and each template grid is made from
+
+- the DWI with the highest resolution (the smallest voxel volume) that would make it, or
+- among DWIs with the same voxel size, the first file name in alphabetical order.
+
+For example, with DWIs at ``res-nativemin`` (1.7 mm), ``res-nativemax`` (1.7 mm) and
+``res-2mm``, and ``--output-spaces MNI152NLin2009cAsym:res-2mm``, the ``res-2mm``
+template maps are made from the ``res-nativemax`` DWI, which comes before
+``res-nativemin`` in alphabetical order.
+Without a resolution, each DWI makes a grid at its own voxel size, so the ``res-2mm``
+DWI makes ``res-2mm`` template maps and the ``res-nativemax`` DWI makes ``res-1p7mm``
+ones, while the ``res-nativemin`` DWI makes none.
+Two requested spaces that give one DWI the same grid, such as ``MNI152NLin2009cAsym``
+and ``MNI152NLin2009cAsym:res-2mm`` for a 2 mm DWI, are written once.
+
+Each choice is logged when the workflow is built, listed in the subject summary of the
+HTML report, and named in the methods boilerplate of the DWIs it leaves out.
+To reconstruct only one of the resolutions, add a ``"dwi": {"res": "<label>"}`` entry to
+``--bids-filter-file``.
 
 Cohorts
 =======
