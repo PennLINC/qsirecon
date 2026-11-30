@@ -18,6 +18,23 @@ from ...interfaces.utils import TestReportPlot, WriteSidecar
 from ...utils.bids import clean_datasinks
 
 
+def connect_anat_underlay(workflow, inputnode, plot_node, inputs_dict):
+    """Show the anatomical image behind a ReconPeaksReport's peaks and ODFs, if there is one.
+
+    ``acpc_preproc`` (the T1w or T2w) and ``acpc_brain_mask`` are in the same AC-PC world
+    space as the DWIs, so TRXViz can draw them behind the glyphs at full resolution.
+    """
+    if not inputs_dict.get('has_qsiprep_anat'):
+        return
+
+    workflow.connect([
+        (inputnode, plot_node, [
+            ('acpc_preproc', 'anat_file'),
+            ('acpc_brain_mask', 'anat_mask_file'),
+        ]),
+    ])  # fmt:skip
+
+
 def init_conform_dwi_wf(inputs_dict, name='conform_dwi', qsirecon_suffix='', params={}):
     """If data were preprocessed elsewhere, ensure the gradients and images
     conform to LPS+ before running other parts of the pipeline."""
@@ -150,8 +167,18 @@ def init_gradient_select_wf(
 
 def init_scalar_output_wf(
     name='scalar_output_wf',
+    cohort=None,
 ):
-    """Write out reconstructed scalar maps."""
+    """Write out reconstructed scalar maps.
+
+    Parameters
+    ----------
+    name : :obj:`str`, optional
+        Name of the workflow.
+    cohort : :obj:`str`, optional
+        Value of the ``cohort`` entity in the names of the files written, for scalar maps
+        in a template space with cohorts, such as ``MNIInfant``.
+    """
     workflow = Workflow(name=name)
 
     inputnode = pe.Node(
@@ -188,6 +215,9 @@ def init_scalar_output_wf(
         name='ds_scalar',
         run_without_submitting=True,
     )
+    if cohort:
+        ds_scalar.inputs.cohort = cohort
+
     workflow.connect([
         (inputnode, ds_scalar, [
             ('source_file', 'source_file'),

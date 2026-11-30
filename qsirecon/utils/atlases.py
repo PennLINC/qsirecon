@@ -165,7 +165,7 @@ def parse_atlases(tokens) -> list[AtlasSpec]:
     return list(specs.values())
 
 
-def collect_atlases(datasets, atlases, bids_filters={}, xfm_edges=None):
+def collect_atlases(datasets, atlases, bids_filters={}, xfm_edges=None, preferred_spaces=None):
     """Collect atlases from a list of BIDS-Atlas datasets.
 
     Selection of labels files and metadata does not leverage the inheritance principle.
@@ -178,8 +178,11 @@ def collect_atlases(datasets, atlases, bids_filters={}, xfm_edges=None):
     A template the input dataset was normalized to is one transform away.
     Any other template is reached through TemplateFlow's template-to-template transforms,
     which are downloaded, and a warning names the chain.
-    Between equally long chains, a copy in the same template as the one the input dataset
-    was normalized to (in a different cohort) is preferred.
+    Between equally long chains, a copy in one of ``preferred_spaces`` (the requested
+    output spaces) is preferred, in their order, then a copy in the same template as the
+    one the input dataset was normalized to (in a different cohort).
+    So infant data normalized to both MNIInfant and MNI152NLin2009cAsym take the MNIInfant
+    copy of an atlas when MNIInfant is the requested output space.
 
     An atlas requested with selectors (``4S156Parcels:tpl-MNI152NLin2009cAsym:res-01``)
     is only taken from the copies the selectors describe.
@@ -204,6 +207,9 @@ def collect_atlases(datasets, atlases, bids_filters={}, xfm_edges=None):
         The template transforms in the input dataset.
         If None, no transforms are looked for and, unless ``bids_filters`` names a
         template, atlases are taken from MNI152NLin2009cAsym.
+    preferred_spaces : :obj:`list` of :class:`~qsirecon.utils.spaces.SpaceSpec`, optional
+        Spaces whose copies of an atlas win a tie between equally long chains of
+        transforms, in order of preference. Only used with ``xfm_edges``.
 
     Returns
     -------
@@ -333,6 +339,7 @@ def collect_atlases(datasets, atlases, bids_filters={}, xfm_edges=None):
                     spaces,
                     xfm_edges,
                     selectors=spec.selector_str,
+                    preferred_spaces=preferred_spaces,
                 )
             except ValueError as exc:
                 errors.append(str(exc))
@@ -496,7 +503,7 @@ def _voxel_volume(path):
     return float(np.prod(nb.load(path).header.get_zooms()[:3]))
 
 
-def _chain_atlas_to_anat(atlas, spaces, xfm_edges, selectors=''):
+def _chain_atlas_to_anat(atlas, spaces, xfm_edges, selectors='', preferred_spaces=None):
     """Choose which copy of an atlas to use, and the transforms that bring it to the anatomy.
 
     Parameters
@@ -509,6 +516,8 @@ def _chain_atlas_to_anat(atlas, spaces, xfm_edges, selectors=''):
         The template transforms in the input dataset.
     selectors : :obj:`str`
         The ``--atlases`` selectors that ``spaces`` were restricted by, for messages.
+    preferred_spaces : :obj:`list` of :class:`~qsirecon.utils.spaces.SpaceSpec`, optional
+        Spaces whose copies win a tie between equally long chains, in order of preference.
 
     Returns
     -------
@@ -521,6 +530,7 @@ def _chain_atlas_to_anat(atlas, spaces, xfm_edges, selectors=''):
     ValueError
         If no copy of the atlas can be brought into the anatomical space.
     """
+    from qsirecon.utils.spaces import preference_rank
     from qsirecon.utils.transforms import (
         ANAT_SPACE,
         NoTransformChainError,
@@ -565,10 +575,12 @@ def _chain_atlas_to_anat(atlas, spaces, xfm_edges, selectors=''):
         )
 
     normalized_templates = {name.partition('+')[0] for name in normalized_to}
+    preferred_spaces = list(preferred_spaces or [])
     space = min(
         paths,
         key=lambda name: (
             len(paths[name]),
+            preference_rank(name, preferred_spaces),
             name.partition('+')[0] not in normalized_templates,
             name,
         ),

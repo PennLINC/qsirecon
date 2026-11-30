@@ -21,7 +21,7 @@ from ...interfaces.recon_scalars import (
 from ...interfaces.scalar_mapping import BundleMapper, TemplateMapper
 from ...interfaces.utils import SplitAtlasConfigs
 from ...utils.bids import clean_datasinks
-from ...utils.spaces import format_zooms
+from ...utils.spaces import format_zooms, split_template_label
 from .utils import init_scalar_output_wf
 
 LOGGER = logging.getLogger('nipype.workflow')
@@ -202,9 +202,12 @@ def init_scalar_to_template_wf(
     else:
         grid_desc = f'with {format_zooms(resolution.zooms)} voxels'
 
+    # The transform label carries the cohort inline (MNIInfant+2), but the file names take
+    # it as a separate entity (space-MNIInfant_cohort-2), since "+" is not valid in BIDS.
+    template, cohort = split_template_label(inputs_dict['template_output_space'])
+    template_desc = f'{template} (cohort {cohort})' if cohort else template
     workflow.__desc__ = (
-        f'Scalar NIfTI files were warped to {inputs_dict["template_output_space"]} template '
-        f'space, {grid_desc}.'
+        f'Scalar NIfTI files were warped to {template_desc} template space, {grid_desc}.'
     )
     if inputs_dict.get('template_transform_path'):
         via = ', '.join(inputs_dict['template_transform_path'][1:-1])
@@ -232,9 +235,12 @@ def init_scalar_to_template_wf(
     )
 
     template_mapper = pe.Node(
-        TemplateMapper(template_space=inputs_dict['template_output_space'], **params),
+        TemplateMapper(template_space=template, **params),
         name='template_mapper',
     )
+    if cohort:
+        template_mapper.inputs.template_cohort = cohort
+
     workflow.connect([
         (inputnode, template_mapper, [
             ('collected_scalars', 'recon_scalars'),
@@ -244,7 +250,7 @@ def init_scalar_to_template_wf(
         (template_mapper, outputnode, [('template_space_scalars', 'template_scalars')]),
     ])  # fmt:skip
 
-    scalar_output_wf = init_scalar_output_wf()
+    scalar_output_wf = init_scalar_output_wf(cohort=cohort)
     workflow.connect([
         (inputnode, scalar_output_wf, [('dwi_file', 'inputnode.source_file')]),
         (template_mapper, scalar_output_wf, [

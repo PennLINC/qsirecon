@@ -239,6 +239,62 @@ def test_collect_atlases_tie_prefers_same_template(tmp_path):
     assert config['xfm_path'] == ['MNIInfant+1', 'MNI152NLin6Asym', 'MNIInfant+2', 'ACPC']
 
 
+@pytest.mark.parametrize(
+    ('preferred', 'expected'),
+    [
+        # Without a preference, the tie goes to the template name
+        ([], 'MNI152NLin2009cAsym'),
+        (['MNIInfant:cohort-auto'], 'MNIInfant+1'),
+        (['MNIInfant:cohort-1'], 'MNIInfant+1'),
+        (['MNI152NLin2009cAsym'], 'MNI152NLin2009cAsym'),
+        # The first listed space wins
+        (['MNI152NLin6Asym', 'MNIInfant:cohort-1'], 'MNIInfant+1'),
+    ],
+)
+def test_collect_atlases_tie_prefers_requested_space(tmp_path, preferred, expected):
+    """Infant data normalized to both MNIInfant and MNI152NLin2009cAsym (as QSIPrep's
+    --infant does by default) take the copy in the requested output space.
+    """
+    from qsirecon.utils.spaces import SpaceSpec
+
+    datasets = _atlas_dataset(
+        tmp_path / 'atlases',
+        {'Both': ['MNI152NLin2009cAsym', 'MNIInfant+1']},
+    )
+
+    preferred_spaces = []
+    for token in preferred:
+        space, _, cohort = token.partition(':cohort-')
+        preferred_spaces.append(SpaceSpec(space=space, cohort=cohort or None))
+
+    configs = collect_atlases(
+        datasets=datasets,
+        atlases=['Both'],
+        xfm_edges=[*_normalized_to('MNI152NLin2009cAsym'), *_normalized_to('MNIInfant+1')],
+        preferred_spaces=preferred_spaces,
+    )
+    assert configs['Both']['space'] == expected
+    assert configs['Both']['xfm_path'] == [expected, 'ACPC']
+
+
+def test_collect_atlases_preference_does_not_beat_a_shorter_chain(tmp_path):
+    """A preferred space only breaks ties: a direct copy still beats a chained one."""
+    from qsirecon.utils.spaces import SpaceSpec
+
+    datasets = _atlas_dataset(
+        tmp_path / 'atlases',
+        {'Both': ['MNI152NLin2009cAsym', 'MNIInfant+1']},
+    )
+
+    configs = collect_atlases(
+        datasets=datasets,
+        atlases=['Both'],
+        xfm_edges=_normalized_to('MNI152NLin2009cAsym'),
+        preferred_spaces=[SpaceSpec(space='MNIInfant', cohort='1')],
+    )
+    assert configs['Both']['space'] == 'MNI152NLin2009cAsym'
+
+
 def test_collect_atlases_per_atlas_templates(tmp_path):
     """Atlases requested together may come from different templates."""
     datasets = _atlas_dataset(
@@ -470,6 +526,40 @@ def test_collect_atlases_selector_pins_resolution(tmp_path, caplog):
     image = configs['Multi']['image']
     assert image.endswith('tpl-MNI152NLin2009cAsym_atlas-Multi_res-01_dseg.nii.gz')
     assert configs['Multi']['xfm_path'] == ['MNI152NLin2009cAsym', 'MNI152NLin6Asym', 'ACPC']
+
+
+def test_collect_atlases_selectors_before_preferred_space(tmp_path):
+    """Selectors restrict the copies first; the requested output space only breaks ties.
+
+    The data were normalized to both MNIInfant cohort 1 and MNI152NLin2009cAsym, as QSIPrep
+    does for --infant by default, so both copies of the atlas are one transform away.
+    """
+    from qsirecon.utils.spaces import SpaceSpec
+
+    datasets = _atlas_dataset(
+        tmp_path / 'atlases',
+        {'Both': ['MNI152NLin2009cAsym:res-01', 'MNIInfant+1:res-01']},
+    )
+    xfm_edges = [*_normalized_to('MNI152NLin2009cAsym'), *_normalized_to('MNIInfant+1')]
+    infant = [SpaceSpec(space='MNIInfant', cohort='1')]
+
+    # A res- selector leaves both copies, so the requested space chooses between them
+    configs = collect_atlases(
+        datasets=datasets,
+        atlases=['Both:res-01'],
+        xfm_edges=xfm_edges,
+        preferred_spaces=infant,
+    )
+    assert configs['Both']['space'] == 'MNIInfant+1'
+
+    # A tpl- selector wins over the requested space
+    configs = collect_atlases(
+        datasets=datasets,
+        atlases=['Both:tpl-MNI152NLin2009cAsym'],
+        xfm_edges=xfm_edges,
+        preferred_spaces=infant,
+    )
+    assert configs['Both']['space'] == 'MNI152NLin2009cAsym'
 
 
 @pytest.mark.parametrize('atlases', [['Multi'], ['Multi:tpl-MNI152NLin2009cAsym']])
