@@ -106,6 +106,29 @@ used for tractography with no T1w-based anatomical constraints.
 This workflow produces :ref:`mrtrix_dwi_outputs`.
 
 
+.. _mrtrix_multishell_msmt_noACT_estimate:
+
+``mrtrix_multishell_msmt_noACT_estimate``
+=========================================
+
+This workflow only estimates multi-tissue response functions
+(``dwi2response dhollander``) for each participant, so they can be averaged across participants.
+It is the first step of :ref:`precomputed_response_functions`.
+
+
+.. _mrtrix_multishell_msmt_noACT_apply:
+
+``mrtrix_multishell_msmt_noACT_apply``
+======================================
+
+Identical to :ref:`mrtrix_multishell_msmt_noACT`, except that FODs are estimated with
+precomputed (e.g., group-average) response functions read from
+``/responses/wm.txt``, ``/responses/gm.txt``, and ``/responses/csf.txt``,
+and outputs are written to ``qsirecon-MRtrix3_act-None_response-common``.
+Mount your response functions at ``/responses`` when running it.
+See :ref:`precomputed_response_functions` for a worked example.
+
+
 .. _mrtrix_singleshell_ss3t_ACT-hsvs:
 
 
@@ -843,6 +866,12 @@ already exist:
   through.
   Between equally long chains, a copy in another cohort of the template the data were
   normalized to is preferred.
+- Between equally long chains, in either case, a copy in the space requested with
+  ``--output-spaces`` wins.
+  For example, *QSIPrep* run with ``--infant`` and its default output spaces writes
+  transforms for both ``MNI152NLin2009cAsym`` and ``MNIInfant``, so both copies of an atlas
+  are one transform away; ``--output-spaces MNIInfant:cohort-auto`` selects the
+  ``MNIInfant`` copy.
 - If no chain of transforms reaches any copy of the atlas, *QSIRecon* stops with an error.
 
 Atlases requested together may come from different templates.

@@ -24,7 +24,7 @@ from ...interfaces.recon_scalars import (
 from ...interfaces.scalar_mapping import BundleMapper, TemplateMapper
 from ...interfaces.utils import SplitAtlasConfigs
 from ...utils.bids import clean_datasinks
-from ...utils.spaces import SpaceSpec, format_zooms
+from ...utils.spaces import SpaceSpec, format_zooms, split_template_label
 from .anatomical import init_output_grid_wf
 from .utils import init_scalar_output_wf
 
@@ -268,18 +268,26 @@ def init_scalar_to_template_wf(
             output_space=output_space,
             name=f'output_grid_{label}_wf',
         )
+        # The transform label carries the cohort inline (MNIInfant+2), but file names take
+        # it as a separate entity (space-MNIInfant_cohort-2), since "+" is not valid in
+        # a BIDS label.
+        template, cohort = split_template_label(space_xfms['space'])
         template_mapper = pe.Node(
             TemplateMapper(
-                template_space=space_xfms['space'],
+                template_space=template,
                 to_template_transform=space_xfms['acpc_to_template_xfm'],
                 **params,
             ),
             name=f'template_mapper_{label}',
         )
+        if cohort:
+            template_mapper.inputs.template_cohort = cohort
+
         scalar_output_wf = init_scalar_output_wf(
             name=f'scalar_output_{label}_wf',
             on_source_grid=False,
             res=output_space.res_label,
+            cohort=cohort,
         )
         workflow.connect([
             (inputnode, output_grid_wf, [('dwi_ref', 'inputnode.input_image')]),
@@ -361,7 +369,8 @@ def _describe_template_mapping(output_space_xfms):
     grids = {}
     chains = {}
     for space_xfms in output_space_xfms:
-        space = space_xfms['space']
+        template, cohort = split_template_label(space_xfms['space'])
+        space = f'{template} (cohort {cohort})' if cohort else template
         output_space = SpaceSpec.from_token(space_xfms['token'])
         grids.setdefault(space, []).append(_describe_grid(output_space))
         if space_xfms.get('transform_path'):

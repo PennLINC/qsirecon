@@ -216,13 +216,16 @@ to workflows in *QSIRecon*'s documentation]\
 
             # Collect atlases across datasets, including built-in atlases.
             # Each atlas is taken from the template with the shortest chain of transforms
-            # to the anatomical space, and carries that chain. The output space plays no
-            # part: atlases are only ever written in the space of the DWI.
+            # to the anatomical space, and carries that chain. Atlases are only ever
+            # written in the space of the DWI, so the output spaces only break ties, in the
+            # order they were requested, for example between the MNIInfant and
+            # MNI152NLin2009cAsym copies of an atlas for infant data normalized to both.
             atlas_configs = collect_atlases(
                 datasets=config.execution.datasets,
                 atlases=config.execution.atlases,
                 bids_filters=config.execution.bids_filters or {},
                 xfm_edges=template_xfm_edges,
+                preferred_spaces=config.workflow.output_space_specs(),
             )
 
             # Write template-space atlases to sourcedata

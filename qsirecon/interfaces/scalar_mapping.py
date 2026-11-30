@@ -220,7 +220,11 @@ class _TemplateMapperInputSpec(ScalarMapperInputSpec):
         ),
     )
     interpolation = traits.Str('NearestNeighbor', usedefault=True)
-    template_space = traits.Str(mandatory=True)
+    template_space = traits.Str(
+        mandatory=True,
+        desc='The template name, without the cohort (the space entity of the outputs).',
+    )
+    template_cohort = traits.Str(desc='The cohort of the template, if it has cohorts.')
 
 
 class _TemplateMapperOutputSpec(ScalarMapperOutputSpec):
@@ -268,6 +272,8 @@ class TemplateMapper(ScalarMapper):
             # A new dictionary, so that the entities of the scalar in the space of the DWI,
             # and those of the same scalar in other template spaces, are left alone
             new_metadata['bids'] = {**new_metadata['bids'], 'space': self.inputs.template_space}
+            if isdefined(self.inputs.template_cohort):
+                new_metadata['bids']['cohort'] = self.inputs.template_cohort
             resampled_image_metadata.append(new_metadata)
 
         self._results['template_space_scalars'] = resampled_images

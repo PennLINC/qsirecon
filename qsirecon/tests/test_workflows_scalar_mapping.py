@@ -124,23 +124,31 @@ def test_scalar_to_template_wf_fans_out(tmp_path, monkeypatch, xfms):
         ],
     )
 
-    # label: (space entity, transforms, res entity, voxel size set at build time)
+    # label: (space entity, cohort entity, transforms, res entity, voxel size set at build)
     expected = {
-        'MNI152NLin2009cAsym_res_2': ('MNI152NLin2009cAsym', xfms['adult'], '2', None),
-        'MNI152NLin2009cAsym_res_2mm': ('MNI152NLin2009cAsym', xfms['adult'], '2mm', (2.0,) * 3),
+        'MNI152NLin2009cAsym_res_2': ('MNI152NLin2009cAsym', None, xfms['adult'], '2', None),
+        'MNI152NLin2009cAsym_res_2mm': (
+            'MNI152NLin2009cAsym',
+            None,
+            xfms['adult'],
+            '2mm',
+            (2.0,) * 3,
+        ),
         'MNI152NLin2009cAsym_res_1p5mm': (
             'MNI152NLin2009cAsym',
+            None,
             xfms['adult'],
             '1p5mm',
             (1.5,) * 3,
         ),
-        'MNIInfant_cohort_2': ('MNIInfant+2', xfms['infant'], None, None),
-        'MNI152NLin6Asym_res_1': ('MNI152NLin6Asym', xfms['chained'], '1', None),
+        # The cohort is a separate entity in file names: space-MNIInfant_cohort-2
+        'MNIInfant_cohort_2': ('MNIInfant', '2', xfms['infant'], None, None),
+        'MNI152NLin6Asym_res_1': ('MNI152NLin6Asym', None, xfms['chained'], '1', None),
     }
     mappers = sorted(name for name in wf.list_node_names() if name.startswith('template_mapper'))
     assert mappers == sorted(f'template_mapper_{label}' for label in expected)
 
-    for label, (space, transforms, res, voxel_size) in expected.items():
+    for label, (space, cohort, transforms, res, voxel_size) in expected.items():
         mapper = wf.get_node(f'template_mapper_{label}')
         assert mapper.inputs.template_space == space
         assert mapper.inputs.to_template_transform == transforms
@@ -150,6 +158,13 @@ def test_scalar_to_template_wf_fans_out(tmp_path, monkeypatch, xfms):
             assert not isdefined(ds_scalar.inputs.res)
         else:
             assert ds_scalar.inputs.res == res
+
+        if cohort is None:
+            assert not isdefined(mapper.inputs.template_cohort)
+            assert not isdefined(ds_scalar.inputs.cohort)
+        else:
+            assert mapper.inputs.template_cohort == cohort
+            assert ds_scalar.inputs.cohort == cohort
 
         assert ds_scalar.inputs.base_directory.endswith('qsirecon-DIPYDKI')
 
@@ -198,7 +213,7 @@ def test_scalar_to_template_wf_fans_out(tmp_path, monkeypatch, xfms):
         'Scalar NIfTI files were warped to 3 template spaces: '
         "MNI152NLin2009cAsym (on the template's res-2 grid and with 2 mm isotropic voxels "
         'and with 1.5 mm isotropic voxels); '
-        'MNIInfant+2 (at the smallest voxel dimension of the preprocessed DWI); '
+        'MNIInfant (cohort 2) (at the smallest voxel dimension of the preprocessed DWI); '
         "MNI152NLin6Asym (on the template's res-1 grid). "
         'To reach MNI152NLin6Asym, the transform from preprocessing to MNI152NLin2009cAsym '
         'was combined with template-to-template transforms from TemplateFlow.'
@@ -293,8 +308,9 @@ def test_scalar_filenames_for_two_resolutions(tmp_path):
     )
 
     # An anisotropic size, after a cohort
-    assert _sink_scalar(tmp_path, DWI_NAME, space='MNIInfant+2', res='1p5x1p5x3mm') == (
-        'sub-01_ses-1_space-MNIInfant+2_res-1p5x1p5x3mm_model-dki_param-fa_dwimap.nii.gz'
+    name = _sink_scalar(tmp_path, DWI_NAME, space='MNIInfant', cohort='2', res='1p5x1p5x3mm')
+    assert name == (
+        'sub-01_ses-1_space-MNIInfant_cohort-2_res-1p5x1p5x3mm_model-dki_param-fa_dwimap.nii.gz'
     )
 
 
