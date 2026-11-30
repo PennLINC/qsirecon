@@ -191,12 +191,22 @@ def _missing_template_transforms_message(name, inputs_dict):
             'with --anat-modality none, so nothing can be mapped to a template.'
         )
 
+    if template == 'MNIInfant':
+        # QSIPrep names infant transforms with their cohort (from-ACPC_to-MNIInfant+2),
+        # which the default query for "MNIInfant" does not match.
+        return message + (
+            'QSIPrep names infant template transforms with their cohort, for example '
+            'from-ACPC_to-MNIInfant+2_mode-image_xfm.h5. Select them with a '
+            '--bids-filter-file containing {"acpc_to_template_xfm": {"to": "MNIInfant+2"}, '
+            '"template_to_acpc_xfm": {"from": "MNIInfant+2"}}, with the cohort of your '
+            'data, or remove the template_map node from the recon spec.'
+        )
+
     return message + (
         'QSIPrep writes these transforms only for the templates listed in its '
         '--output-spaces, and QSIPrep 26.2 lists none by default. '
         f'Rerun QSIPrep with {template} in --output-spaces '
-        f'(for example, --output-spaces acpc:res-nativemin {template}'
-        f'{":cohort-<label>" if template == "MNIInfant" else ""}), '
+        f'(for example, --output-spaces acpc:res-nativemin {template}), '
         'or remove the template_map node from the recon spec.'
     )
 
