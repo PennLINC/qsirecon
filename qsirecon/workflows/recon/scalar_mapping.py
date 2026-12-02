@@ -165,6 +165,53 @@ def init_scalar_to_atlas_wf(
     return clean_datasinks(workflow, qsirecon_suffix=None)
 
 
+def _missing_template_transforms_message(name, inputs_dict):
+    """Explain why a ``template_map`` node has no ACPC-to-template transforms.
+
+    Parameters
+    ----------
+    name : :obj:`str`
+        Name of the ``template_map`` node.
+    inputs_dict : :obj:`dict`
+        The inputs of the reconstruction workflow, with the anatomical status flags.
+
+    Returns
+    -------
+    :obj:`str`
+        The error message.
+    """
+    template = 'MNIInfant' if config.workflow.infant else 'MNI152NLin2009cAsym'
+    message = (
+        f'The "{name}" node (action: template_map) requires transforms between AC-PC and '
+        f'{template} space, but none were found for '
+        f'{inputs_dict.get("dwi_file", "this DWI")}. '
+    )
+    if not inputs_dict.get('has_qsiprep_anat'):
+        return message + (
+            'The input dataset has no preprocessed anatomical data, as when QSIPrep is run '
+            'with --anat-modality none, so nothing can be mapped to a template.'
+        )
+
+    if template == 'MNIInfant':
+        # QSIPrep names infant transforms with their cohort (from-ACPC_to-MNIInfant+2),
+        # which the default query for "MNIInfant" does not match.
+        return message + (
+            'QSIPrep names infant template transforms with their cohort, for example '
+            'from-ACPC_to-MNIInfant+2_mode-image_xfm.h5. Select them with a '
+            '--bids-filter-file containing {"acpc_to_template_xfm": {"to": "MNIInfant+2"}, '
+            '"template_to_acpc_xfm": {"from": "MNIInfant+2"}}, with the cohort of your '
+            'data, or remove the template_map node from the recon spec.'
+        )
+
+    return message + (
+        'QSIPrep writes these transforms only for the templates listed in its '
+        '--output-spaces, and QSIPrep 26.2 lists none by default. '
+        f'Rerun QSIPrep with {template} in --output-spaces '
+        f'(for example, --output-spaces acpc:res-nativemin {template}), '
+        'or remove the template_map node from the recon spec.'
+    )
+
+
 def init_scalar_to_template_wf(
     inputs_dict,
     name='scalar_to_template',
@@ -185,13 +232,7 @@ def init_scalar_to_template_wf(
 
     """
     if not inputs_dict.get('has_qsiprep_anat_transforms'):
-        raise ValueError(
-            f'The "{name}" node (action: template_map) requires ACPC-to-template transforms '
-            'from the preprocessed anatomical data, but none were found for '
-            f'{inputs_dict.get("dwi_file", "this DWI")}. '
-            'This happens when the input dataset was preprocessed with --anat-modality none, '
-            'or when its anatomical-to-template transform files are missing.'
-        )
+        raise ValueError(_missing_template_transforms_message(name, inputs_dict))
 
     workflow = Workflow(name=name)
     resolution = config.workflow.output_space().resolution
