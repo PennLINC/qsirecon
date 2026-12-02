@@ -180,7 +180,13 @@ def _missing_template_transforms_message(name, inputs_dict):
     :obj:`str`
         The error message.
     """
-    template = 'MNIInfant' if config.workflow.infant else 'MNI152NLin2009cAsym'
+    output_space = config.workflow.output_space()
+    template = output_space.space
+    # The spelling of the template for QSIPrep's --output-spaces, with a known cohort
+    qsiprep_space = template
+    if output_space.cohort not in (None, 'auto'):
+        qsiprep_space = f'{template}:cohort-{output_space.cohort}'
+
     message = (
         f'The "{name}" node (action: template_map) requires transforms between AC-PC and '
         f'{template} space, but none were found for '
@@ -192,22 +198,11 @@ def _missing_template_transforms_message(name, inputs_dict):
             'with --anat-modality none, so nothing can be mapped to a template.'
         )
 
-    if template == 'MNIInfant':
-        # QSIPrep names infant transforms with their cohort (from-ACPC_to-MNIInfant+2),
-        # which the default query for "MNIInfant" does not match.
-        return message + (
-            'QSIPrep names infant template transforms with their cohort, for example '
-            'from-ACPC_to-MNIInfant+2_mode-image_xfm.h5. Select them with a '
-            '--bids-filter-file containing {"acpc_to_template_xfm": {"to": "MNIInfant+2"}, '
-            '"template_to_acpc_xfm": {"from": "MNIInfant+2"}}, with the cohort of your '
-            'data, or remove the template_map node from the recon spec.'
-        )
-
     return message + (
         'QSIPrep writes these transforms only for the templates listed in its '
         '--output-spaces, and QSIPrep 26.2 lists none by default. '
-        f'Rerun QSIPrep with {template} in --output-spaces '
-        f'(for example, --output-spaces acpc:res-nativemin {template}), '
+        f'Rerun QSIPrep with {qsiprep_space} in --output-spaces '
+        f'(for example, --output-spaces acpc:res-nativemin {qsiprep_space}), '
         'or remove the template_map node from the recon spec.'
     )
 

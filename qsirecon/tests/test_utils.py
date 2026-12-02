@@ -347,7 +347,6 @@ def test_collect_anatomical_data_native_frame_anat(tmp_path_factory):
         subject_id='01',
         session_id=Query.NONE,
         needs_anat_transform=True,
-        infant_mode=False,
         bids_filters={},
     )
     assert status['has_qsiprep_anat'] is True
@@ -380,7 +379,6 @@ def test_collect_anatomical_data_no_space_anat(tmp_path_factory):
         subject_id='01',
         session_id=Query.NONE,
         needs_anat_transform=False,
-        infant_mode=False,
         bids_filters={},
     )
     assert status['has_qsiprep_anat'] is True

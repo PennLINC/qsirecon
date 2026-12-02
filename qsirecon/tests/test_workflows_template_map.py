@@ -14,7 +14,7 @@ def test_template_map_without_transforms(monkeypatch):
     QSIPrep 26.2 writes template transforms only for the templates listed in its
     --output-spaces, which lists none by default.
     """
-    monkeypatch.setattr(config.workflow, 'infant', False)
+    monkeypatch.setattr(config.workflow, 'output_spaces', None)
     inputs_dict = {
         'dwi_file': DWI_FILE,
         'has_qsiprep_anat': True,
@@ -33,12 +33,8 @@ def test_template_map_without_transforms(monkeypatch):
 
 
 def test_template_map_without_infant_transforms(monkeypatch):
-    """With --infant, the error explains how to select QSIPrep's cohort-named transforms.
-
-    QSIPrep names them ``from-ACPC_to-MNIInfant+<cohort>``, which the default query for
-    ``MNIInfant`` does not match, so rerunning QSIPrep would not help.
-    """
-    monkeypatch.setattr(config.workflow, 'infant', True)
+    """The error names the template and cohort that were requested with --output-spaces."""
+    monkeypatch.setattr(config.workflow, 'output_spaces', ['MNIInfant:cohort-2'])
     inputs_dict = {
         'dwi_file': DWI_FILE,
         'has_qsiprep_anat': True,
@@ -51,14 +47,13 @@ def test_template_map_without_infant_transforms(monkeypatch):
 
     message = str(exc.value)
     assert 'between AC-PC and MNIInfant space' in message
-    assert '--bids-filter-file' in message
-    assert '"to": "MNIInfant+2"' in message
-    assert 'Rerun QSIPrep' not in message
+    assert 'Rerun QSIPrep with MNIInfant:cohort-2 in --output-spaces' in message
+    assert '--bids-filter-file' not in message
 
 
 def test_template_map_without_anatomical_data(monkeypatch):
     """Without anatomical data, the error says that nothing can be mapped to a template."""
-    monkeypatch.setattr(config.workflow, 'infant', False)
+    monkeypatch.setattr(config.workflow, 'output_spaces', None)
     inputs_dict = {
         'dwi_file': DWI_FILE,
         'has_qsiprep_anat': False,
