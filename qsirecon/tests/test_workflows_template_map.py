@@ -32,8 +32,27 @@ def test_template_map_without_transforms(monkeypatch):
     assert 'anat-modality none' not in message
 
 
+def test_template_map_without_infant_transforms(monkeypatch):
+    """The error names the template and cohort that were requested with --output-spaces."""
+    monkeypatch.setattr(config.workflow, 'output_spaces', ['MNIInfant:cohort-2'])
+    inputs_dict = {
+        'dwi_file': DWI_FILE,
+        'has_qsiprep_anat': True,
+        'has_qsiprep_anat_transforms': False,
+        'output_space_xfms': [],
+    }
+
+    with pytest.raises(ValueError, match='action: template_map') as exc:
+        init_scalar_to_template_wf(inputs_dict, name='template_map')
+
+    message = str(exc.value)
+    assert 'between AC-PC and MNIInfant space' in message
+    assert 'Rerun QSIPrep with MNIInfant:cohort-2 in --output-spaces' in message
+    assert '--bids-filter-file' not in message
+
+
 def test_template_map_without_requested_transforms(monkeypatch):
-    """The error names every requested template once, without cohorts or resolutions."""
+    """The error names every requested template once, whatever its resolutions."""
     monkeypatch.setattr(
         config.workflow,
         'output_spaces',

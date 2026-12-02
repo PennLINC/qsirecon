@@ -185,8 +185,19 @@ def _missing_template_transforms_message(name, inputs_dict):
     :obj:`str`
         The error message.
     """
-    # One name per requested template, without the cohort and resolution
-    templates = list(dict.fromkeys(spec.space for spec in config.workflow.output_space_specs()))
+    # One name per requested template, and its spelling for QSIPrep's --output-spaces:
+    # with a known cohort, and without the resolution
+    templates = {}
+    for output_space in config.workflow.output_space_specs():
+        qsiprep_space = output_space.space
+        if output_space.cohort not in (None, 'auto'):
+            qsiprep_space = f'{output_space.space}:cohort-{output_space.cohort}'
+
+        templates.setdefault(output_space.space, [])
+        if qsiprep_space not in templates[output_space.space]:
+            templates[output_space.space].append(qsiprep_space)
+
+    qsiprep_spaces = ' '.join(space for spaces in templates.values() for space in spaces)
     message = (
         f'The "{name}" node (action: template_map) requires transforms between AC-PC and '
         f'{", ".join(templates)} space, but none were found for '
@@ -201,8 +212,8 @@ def _missing_template_transforms_message(name, inputs_dict):
     return message + (
         'QSIPrep writes these transforms only for the templates listed in its '
         '--output-spaces, and QSIPrep 26.2 lists none by default. '
-        f'Rerun QSIPrep with {" ".join(templates)} in --output-spaces '
-        f'(for example, --output-spaces acpc:res-nativemin {" ".join(templates)}), '
+        f'Rerun QSIPrep with {qsiprep_spaces} in --output-spaces '
+        f'(for example, --output-spaces acpc:res-nativemin {qsiprep_spaces}), '
         'or remove the template_map node from the recon spec.'
     )
 
