@@ -419,7 +419,7 @@ def test_scalar_to_template_wf_needs_template():
     """Mapping scalars to a template fails clearly when there is no template space."""
     from qsirecon.workflows.recon.scalar_mapping import init_scalar_to_template_wf
 
-    with pytest.raises(ValueError, match='requires ACPC-to-template transforms'):
+    with pytest.raises(ValueError, match='requires transforms between AC-PC and'):
         init_scalar_to_template_wf(
             inputs_dict={'has_qsiprep_anat_transforms': False, 'template_output_space': None},
         )
