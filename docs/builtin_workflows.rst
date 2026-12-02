@@ -254,6 +254,10 @@ and never enter CSF.
 pyAFQ's streamline-based criteria (curvature, length and cleaning) do not apply to MPAT,
 and no tract profiles are computed.
 
+This workflow does not produce connectivity matrices.
+Its bundles also cannot be the input of a ``bundle_map`` node, which summarizes scalar maps
+along streamlines: MPAT computes density maps instead, so building such a workflow is an error.
+
 By default, MPAT computes pyAFQ's default, superior longitudinal fasciculus and callosal
 bundles, and applies MPAT's own rules for them (for example, excluding the fornix from the
 anterior thalamic radiations).
@@ -301,11 +305,11 @@ such as ``bundle_info``, ``odf_model`` and ``mapping_definition``.
 MPAT runs with ``--omp-nthreads`` threads.
 Its memory use grows with the number of white matter voxels, so allow at least 16 GB.
 Because MPAT sizes its solves to the memory it is given, QSIRecon runs one MPAT node at a time.
+The node reserves all of the memory given with ``--mem``, or 85% of the system's memory without
+``--mem``, so in a recon spec with other nodes, those nodes may wait until MPAT finishes.
 
 MPAT is installed in the QSIRecon container.
 Outside the container, install it with the ``mpat`` extra (``pip install "qsirecon[mpat]"``).
-MPAT depends on MITTENS from its git repository, so pip needs a Rust toolchain to build it,
-unless ``mittens-dmri`` 2.0.0a1 is installed from PyPI first.
 
 MPAT Outputs
 ------------
@@ -314,6 +318,10 @@ Outputs are written to the ``dwi`` folder of ``qsirecon-MPAT``.
 Each file name starts with the entities of the preprocessed DWI (``sub-*[_ses-*]_..._space-*``),
 followed by ``model-mpat``.
 Each bundle's files carry its pyAFQ name without spaces or hyphens (``bundle-LeftArcuate``).
+
+The density, endpoint, ``visitodf`` and ``tdimm`` maps and the streamline counts scale with the
+number of seed voxels (the white matter/gray matter interface), which differs between subjects.
+Do not compare their raw values across subjects.
 
 ``*_model-mpat_param-density_bundle-*_dwimap.nii.gz``
   Expected number of steps of the bundle's streamlines in each voxel, summed over all seeds.
@@ -326,6 +334,18 @@ Each bundle's files carry its pyAFQ name without spaces or hyphens (``bundle-Lef
 ``*_model-mpat_param-visitodf_bundle-*_dwimap.nii.gz``
   Visitation ODF: the directions in which the bundle's streamlines travel in each voxel,
   as spherical harmonics (DIPY ``descoteaux07``, lmax 8), in expected visits per steradian.
+``*_model-mpat_param-afd_bundle-*_dwimap.nii.gz``
+  The bundle's share of the apparent fiber density in each voxel.
+``*_model-mpat_param-tdimm_bundle-*_dwimap.nii.gz``
+  Expected length of the bundle's streamlines in each voxel, in mm, summed over all seeds.
+``*_model-mpat_param-qharmonic_bundle-*_dwimap.nii.gz``
+  Position along the bundle, from 0 at one end to 1 at the other
+  (0.5 in voxels the bundle does not pass through).
+``*_model-mpat_param-coherence_bundle-*_dwimap.nii.gz``
+  How consistently the bundle's streamlines leave each voxel along one orientation, from 0 to 1.
+``*_model-mpat_param-keff_bundle-*_dwimap.nii.gz``
+  Effective number of neighboring voxels that the bundle's streamlines continue to, from 1 to 26.
+  This map and the four above it are not written with ``moments: true``.
 ``*_model-mpat_bundle-*_desc-{start,end}_mask.nii.gz``
   The endpoint regions used.
 ``*_model-mpat_bundle-*_desc-include_mask.nii.gz``, ``*_model-mpat_bundle-*_desc-exclude_mask.nii.gz``
@@ -336,7 +356,9 @@ Each bundle's files carry its pyAFQ name without spaces or hyphens (``bundle-Lef
 ``*_model-mpat_bundle-*_desc-core_bundlestats.tsv``
   The coordinates of the core's nodes (mm) and the density along it, relative to its peak.
 ``*_model-mpat_bundlestats.tsv``
-  The expected number of streamlines, solver steps and run time of each bundle.
+  The expected number of streamlines, solver steps and run time of each bundle and,
+  unless ``moments`` is ``true``, its mean streamline length (mm), apparent fiber density volume
+  (mm\ :sup:`3`) and area (mm\ :sup:`2`), and median flux.
 ``*_model-mpat_desc-tissue_dseg.nii.gz``
   Tissue labels used: 1 white matter, 2 gray matter, 3 CSF, 4 edge of the brain,
   5 white matter with no way out (left out of the walk).

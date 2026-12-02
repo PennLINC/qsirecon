@@ -73,6 +73,12 @@ _BUNDLE_OUTPUTS = {
     ('endpoints', 'map', '.nii.gz'): {'param': 'endpoints', 'suffix': 'dwimap'},
     ('seedprob', 'probmap', '.nii.gz'): {'param': 'seedprob', 'suffix': 'dwimap'},
     ('visitodf', 'dwimap', '.nii.gz'): {'param': 'visitodf', 'suffix': 'dwimap'},
+    # Maps of the bundle's flux between voxels, which MPAT writes unless moments is on
+    ('afd', 'map', '.nii.gz'): {'param': 'afd', 'suffix': 'dwimap'},
+    ('tdimm', 'map', '.nii.gz'): {'param': 'tdimm', 'suffix': 'dwimap'},
+    ('qharmonic', 'map', '.nii.gz'): {'param': 'qharmonic', 'suffix': 'dwimap'},
+    ('coherence', 'map', '.nii.gz'): {'param': 'coherence', 'suffix': 'dwimap'},
+    ('keff', 'map', '.nii.gz'): {'param': 'keff', 'suffix': 'dwimap'},
     ('start', 'mask', '.nii.gz'): {'desc': 'start', 'suffix': 'mask'},
     ('end', 'mask', '.nii.gz'): {'desc': 'end', 'suffix': 'mask'},
     ('include', 'mask', '.nii.gz'): {'desc': 'include', 'suffix': 'mask'},

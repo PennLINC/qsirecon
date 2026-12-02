@@ -162,6 +162,11 @@ def test_collect_bids_outputs(tmp_path):
         f'{bundle}_desc-summary.json',
         f'{bundle}_desc-view.html',
         f'{bundle}_desc-visitodf_dwimap.nii.gz',
+        f'{bundle}_desc-afd_map.nii.gz',
+        f'{bundle}_desc-tdimm_map.nii.gz',
+        f'{bundle}_desc-qharmonic_map.nii.gz',
+        f'{bundle}_desc-coherence_map.nii.gz',
+        f'{bundle}_desc-keff_map.nii.gz',
         f'{stem}_desc-mpat_collage.png',
         f'{stem}_desc-mpat_dseg.nii.gz',
         f'{stem}_desc-mpat_table.tsv',
@@ -193,6 +198,11 @@ def test_collect_bids_outputs(tmp_path):
         ('mpat', 'LeftArcuate', 'endpoints', '', 'dwimap', '.nii.gz'),
         ('mpat', 'LeftArcuate', 'seedprob', '', 'dwimap', '.nii.gz'),
         ('mpat', 'LeftArcuate', 'visitodf', '', 'dwimap', '.nii.gz'),
+        ('mpat', 'LeftArcuate', 'afd', '', 'dwimap', '.nii.gz'),
+        ('mpat', 'LeftArcuate', 'tdimm', '', 'dwimap', '.nii.gz'),
+        ('mpat', 'LeftArcuate', 'qharmonic', '', 'dwimap', '.nii.gz'),
+        ('mpat', 'LeftArcuate', 'coherence', '', 'dwimap', '.nii.gz'),
+        ('mpat', 'LeftArcuate', 'keff', '', 'dwimap', '.nii.gz'),
         ('mpat', 'LeftArcuate', '', 'start', 'mask', '.nii.gz'),
         ('mpat', 'LeftArcuate', '', 'end', 'mask', '.nii.gz'),
         ('mpat', 'LeftArcuate', '', 'include', 'mask', '.nii.gz'),
@@ -223,6 +233,42 @@ def test_build_workflow_dispatches_to_mpat(nipype_config):
     wf = workflow_from_spec({'has_qsiprep_anat': True}, node)
     assert wf.name == 'mpat_tractography'
     assert 'run_mpat' in wf.list_node_names()
+
+
+@pytest.mark.parametrize('bundle_input', ['mpat_tractography', 'qsirecon', None])
+def test_bundle_map_needs_streamlines(nipype_config, bundle_input):
+    """Mapping scalars to the bundles of a node without streamlines is an error, not a no-op."""
+    from qsirecon.workflows.recon.build_workflow import init_dwi_recon_workflow
+
+    spec = _builtin_spec()
+    bundle_map = {'name': 'bundle_means', 'action': 'bundle_map', 'software': 'qsirecon'}
+    if bundle_input:
+        bundle_map['input'] = bundle_input
+
+    spec['nodes'].append(bundle_map)
+    with pytest.raises(ValueError, match='does not provide bundle_names or tck_files'):
+        init_dwi_recon_workflow(spec, {'has_qsiprep_anat': True})
+
+
+def test_bundle_map_accepts_streamlines():
+    """Nodes that provide streamlines for each bundle, such as autotrack, pass the check."""
+    import nipype.interfaces.utility as niu
+    import nipype.pipeline.engine as pe
+
+    from qsirecon.workflows.recon.build_workflow import _check_bundle_map_input
+
+    upstream = pe.Workflow(name='autotrack')
+    upstream.add_nodes(
+        [
+            pe.Node(
+                niu.IdentityInterface(fields=['tck_files', 'bundle_names', 'recon_scalars']),
+                name='outputnode',
+            ),
+        ]
+    )
+    workflow = pe.Workflow(name='recon_wf')
+    workflow.add_nodes([upstream])
+    _check_bundle_map_input(workflow, {'name': 'bundle_means', 'input': 'autotrack'})
 
 
 def test_default_bundle_dict():

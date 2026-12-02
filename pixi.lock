@@ -322,7 +322,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/30/ac/0273f6fcb5f42e314c6d8cd99effae6a5354604d461b8d392b5ec9530a54/markupsafe-3.0.3-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/b3/38/89ba8ad64ae25be8de66a6d463314cf1eb366222074cfda9ee839c56a4b4/mdurl-0.1.2-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/65/75/ec7066c33d4a2075505b3f1ae992829f85f0acf5e481df20cd4d4839678b/mittens_dmri-2.0.0a1-cp310-abi3-manylinux_2_28_x86_64.whl
-      - pypi: git+https://github.com/rokemlab/MPAT.git?rev=af645771815551d68d21a1d04af6b4f23ea1e9de#af645771815551d68d21a1d04af6b4f23ea1e9de
+      - pypi: git+https://github.com/rokemlab/MPAT.git?rev=597a9444dd9449d7ff661b636e94a1034b0a313e#597a9444dd9449d7ff661b636e94a1034b0a313e
       - pypi: https://files.pythonhosted.org/packages/da/e0/6cc2e852837cd6086fe7d8406af4294e66827a60a4cf60b86575a4a65ca8/msgpack-1.1.2-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/4b/27/20770bd6bf8fbe1e16f848ba21da9df061f38d2e6483952c29d2bb5d1d8b/narwhals-2.17.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/42/31/d2f89f1ae42718f8c8a9e440ebe38d7d5fe1e0d9eb9178ce779e365b3ab0/networkx-2.8.8-py3-none-any.whl
@@ -737,7 +737,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/30/ac/0273f6fcb5f42e314c6d8cd99effae6a5354604d461b8d392b5ec9530a54/markupsafe-3.0.3-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/b3/38/89ba8ad64ae25be8de66a6d463314cf1eb366222074cfda9ee839c56a4b4/mdurl-0.1.2-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/65/75/ec7066c33d4a2075505b3f1ae992829f85f0acf5e481df20cd4d4839678b/mittens_dmri-2.0.0a1-cp310-abi3-manylinux_2_28_x86_64.whl
-      - pypi: git+https://github.com/rokemlab/MPAT.git?rev=af645771815551d68d21a1d04af6b4f23ea1e9de#af645771815551d68d21a1d04af6b4f23ea1e9de
+      - pypi: git+https://github.com/rokemlab/MPAT.git?rev=597a9444dd9449d7ff661b636e94a1034b0a313e#597a9444dd9449d7ff661b636e94a1034b0a313e
       - pypi: https://files.pythonhosted.org/packages/da/e0/6cc2e852837cd6086fe7d8406af4294e66827a60a4cf60b86575a4a65ca8/msgpack-1.1.2-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/4b/27/20770bd6bf8fbe1e16f848ba21da9df061f38d2e6483952c29d2bb5d1d8b/narwhals-2.17.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/42/31/d2f89f1ae42718f8c8a9e440ebe38d7d5fe1e0d9eb9178ce779e365b3ab0/networkx-2.8.8-py3-none-any.whl
@@ -1128,7 +1128,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/30/ac/0273f6fcb5f42e314c6d8cd99effae6a5354604d461b8d392b5ec9530a54/markupsafe-3.0.3-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/b3/38/89ba8ad64ae25be8de66a6d463314cf1eb366222074cfda9ee839c56a4b4/mdurl-0.1.2-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/65/75/ec7066c33d4a2075505b3f1ae992829f85f0acf5e481df20cd4d4839678b/mittens_dmri-2.0.0a1-cp310-abi3-manylinux_2_28_x86_64.whl
-      - pypi: git+https://github.com/rokemlab/MPAT.git?rev=af645771815551d68d21a1d04af6b4f23ea1e9de#af645771815551d68d21a1d04af6b4f23ea1e9de
+      - pypi: git+https://github.com/rokemlab/MPAT.git?rev=597a9444dd9449d7ff661b636e94a1034b0a313e#597a9444dd9449d7ff661b636e94a1034b0a313e
       - pypi: https://files.pythonhosted.org/packages/da/e0/6cc2e852837cd6086fe7d8406af4294e66827a60a4cf60b86575a4a65ca8/msgpack-1.1.2-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/4b/27/20770bd6bf8fbe1e16f848ba21da9df061f38d2e6483952c29d2bb5d1d8b/narwhals-2.17.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/42/31/d2f89f1ae42718f8c8a9e440ebe38d7d5fe1e0d9eb9178ce779e365b3ab0/networkx-2.8.8-py3-none-any.whl
@@ -4877,7 +4877,7 @@ packages:
   - pkg:pypi/mkl-service?source=hash-mapping
   size: 73345
   timestamp: 1766166443638
-- pypi: git+https://github.com/rokemlab/MPAT.git?rev=af645771815551d68d21a1d04af6b4f23ea1e9de#af645771815551d68d21a1d04af6b4f23ea1e9de
+- pypi: git+https://github.com/rokemlab/MPAT.git?rev=597a9444dd9449d7ff661b636e94a1034b0a313e#597a9444dd9449d7ff661b636e94a1034b0a313e
   name: mpat-tractography
   version: 0.1.0
   requires_dist:
@@ -4889,7 +4889,7 @@ packages:
   - scikit-image
   - pyafq>=3.4
   - trx-python
-  - mittens-dmri @ git+https://github.com/mattcieslak/MITTENS.git
+  - mittens-dmri>=2.0.0a1
   - ipyniivue>=2.4 ; extra == 'viewer'
   - pytest>=8 ; extra == 'test'
   - sphinx>=7.3 ; extra == 'docs'
@@ -6330,7 +6330,7 @@ packages:
 - pypi: ./
   name: qsirecon
   version: 26.1.0.dev17+g76618ec5a
-  sha256: 56b6f4caf1b581964d24a8b6d2bdfce7d06fbbbd0b8df6b341ba0d358e5b7cf4
+  sha256: 810031cd332531cb854b7984a400809e6b8c2db244eb1b7723b7de620b75f251
   requires_dist:
   - dipy>=1.12.1,<1.13.0
   - dmri-amico==2.0.3
@@ -6362,7 +6362,7 @@ packages:
   - doctest-ignore-unicode ; extra == 'all'
   - fuzzywuzzy ; extra == 'all'
   - lxml-html-clean ; extra == 'all'
-  - mpat-tractography @ git+https://github.com/rokemlab/MPAT.git@af645771815551d68d21a1d04af6b4f23ea1e9de ; extra == 'all'
+  - mpat-tractography @ git+https://github.com/rokemlab/MPAT.git@597a9444dd9449d7ff661b636e94a1034b0a313e ; extra == 'all'
   - nbsphinx ; extra == 'all'
   - pre-commit ; extra == 'all'
   - pydot>=1.2.3 ; extra == 'all'
@@ -6399,7 +6399,7 @@ packages:
   - sphinxcontrib-bibtex ; extra == 'doc'
   - fuzzywuzzy ; extra == 'maint'
   - python-levenshtein ; extra == 'maint'
-  - mpat-tractography @ git+https://github.com/rokemlab/MPAT.git@af645771815551d68d21a1d04af6b4f23ea1e9de ; extra == 'mpat'
+  - mpat-tractography @ git+https://github.com/rokemlab/MPAT.git@597a9444dd9449d7ff661b636e94a1034b0a313e ; extra == 'mpat'
   - coverage ; extra == 'tests'
   - pytest ; extra == 'tests'
   - pytest-cov ; extra == 'tests'
@@ -6409,7 +6409,7 @@ packages:
 - pypi: ./
   name: qsirecon
   version: 26.1.0.dev17+g76618ec5a
-  sha256: 56b6f4caf1b581964d24a8b6d2bdfce7d06fbbbd0b8df6b341ba0d358e5b7cf4
+  sha256: 810031cd332531cb854b7984a400809e6b8c2db244eb1b7723b7de620b75f251
   requires_dist:
   - dipy>=1.12.1,<1.13.0
   - dmri-amico==2.0.3
@@ -6441,7 +6441,7 @@ packages:
   - doctest-ignore-unicode ; extra == 'all'
   - fuzzywuzzy ; extra == 'all'
   - lxml-html-clean ; extra == 'all'
-  - mpat-tractography @ git+https://github.com/rokemlab/MPAT.git@af645771815551d68d21a1d04af6b4f23ea1e9de ; extra == 'all'
+  - mpat-tractography @ git+https://github.com/rokemlab/MPAT.git@597a9444dd9449d7ff661b636e94a1034b0a313e ; extra == 'all'
   - nbsphinx ; extra == 'all'
   - pre-commit ; extra == 'all'
   - pydot>=1.2.3 ; extra == 'all'
@@ -6478,7 +6478,7 @@ packages:
   - sphinxcontrib-bibtex ; extra == 'doc'
   - fuzzywuzzy ; extra == 'maint'
   - python-levenshtein ; extra == 'maint'
-  - mpat-tractography @ git+https://github.com/rokemlab/MPAT.git@af645771815551d68d21a1d04af6b4f23ea1e9de ; extra == 'mpat'
+  - mpat-tractography @ git+https://github.com/rokemlab/MPAT.git@597a9444dd9449d7ff661b636e94a1034b0a313e ; extra == 'mpat'
   - coverage ; extra == 'tests'
   - pytest ; extra == 'tests'
   - pytest-cov ; extra == 'tests'
