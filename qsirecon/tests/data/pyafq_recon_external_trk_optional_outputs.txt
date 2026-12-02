@@ -18,8 +18,12 @@ derivatives/qsirecon-PYAFQ/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_dwimap/R
 derivatives/qsirecon-PYAFQ/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_dwimap/ROIs/sub-ABCD_acq-10per000_space-T1w_desc-RightCorticospinalInclude1_mask.nii.gz
 derivatives/qsirecon-PYAFQ/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_dwimap/ROIs/sub-ABCD_acq-10per000_space-T1w_desc-RightCorticospinal_probseg.json
 derivatives/qsirecon-PYAFQ/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_dwimap/ROIs/sub-ABCD_acq-10per000_space-T1w_desc-RightCorticospinal_probseg.nii.gz
+derivatives/qsirecon-PYAFQ/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_dwimap/bundles/sub-ABCD_acq-10per000_desc-LeftArcuate_tractography.json
+derivatives/qsirecon-PYAFQ/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_dwimap/bundles/sub-ABCD_acq-10per000_desc-LeftArcuate_tractography.trk
 derivatives/qsirecon-PYAFQ/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_dwimap/bundles/sub-ABCD_acq-10per000_desc-RightCorticospinal_tractography.json
 derivatives/qsirecon-PYAFQ/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_dwimap/bundles/sub-ABCD_acq-10per000_desc-RightCorticospinal_tractography.trk
+derivatives/qsirecon-PYAFQ/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_dwimap/viz_bundles/sub-ABCD_acq-10per000_desc-LeftArcuate_tractography.html
 derivatives/qsirecon-PYAFQ/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_dwimap/viz_bundles/sub-ABCD_acq-10per000_desc-RightCorticospinal_tractography.html
+derivatives/qsirecon-PYAFQ/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_dwimap/viz_core_bundles/sub-ABCD_acq-10per000_desc-LeftArcuateCore_tractography.html
 derivatives/qsirecon-PYAFQ/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_dwimap/viz_core_bundles/sub-ABCD_acq-10per000_desc-RightCorticospinalCore_tractography.html
 derivatives/qsirecon-PYAFQ/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_dwimap/viz_core_bundles/sub-ABCD_acq-10per000_desc-RightCorticospinalCore_tractography.json
