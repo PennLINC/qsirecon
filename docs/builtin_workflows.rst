@@ -359,6 +359,7 @@ Do not compare their raw values across subjects.
   The expected number of streamlines, solver steps and run time of each bundle and,
   unless ``moments`` is ``true``, its mean streamline length (mm), apparent fiber density volume
   (mm\ :sup:`3`) and area (mm\ :sup:`2`), and median flux.
+  The mean length is not meaningful for bundles with almost no expected streamlines.
 ``*_model-mpat_desc-tissue_dseg.nii.gz``
   Tissue labels used: 1 white matter, 2 gray matter, 3 CSF, 4 edge of the brain,
   5 white matter with no way out (left out of the walk).
