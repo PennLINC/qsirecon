@@ -367,6 +367,11 @@ By listing the names of the scalar-producing nodes in the ``"scalars_from"`` fie
 you will end up with the scalars in both subject native and template space in the
 output directory for each node that produces the scalars.
 
+Only 3D scalar maps are mapped to the template.
+Images with more than one volume, such as the MAPMRI coefficients
+(``param-mapcoeffs``), are skipped with a warning and are only written in subject
+native space.
+
 .. _scalars_to_bundles:
 
 Mapping scalar data to bundles
@@ -409,6 +414,8 @@ Here is a small example where we use autotrack bundles:
 
 This will produce a tsv with the NODDI and DKI scalars summarized for
 each bundle produced by autotrack.
+As with template mapping, images with more than one volume, such as the MAPMRI
+coefficients or the NODDI peak directions, are skipped with a warning.
 
 
 **********

@@ -1,8 +1,13 @@
-"""Tests for the errors of the template_map action."""
+"""Tests for the template_map action."""
 
+import shutil
+
+import nibabel as nb
+import numpy as np
 import pytest
 
 from qsirecon import config
+from qsirecon.interfaces import scalar_mapping
 from qsirecon.workflows.recon.scalar_mapping import init_scalar_to_template_wf
 
 DWI_FILE = 'sub-01_space-ACPC_res-nativemin_desc-preproc_dwi.nii.gz'
@@ -70,3 +75,61 @@ def test_template_map_without_anatomical_data(monkeypatch):
         init_scalar_to_template_wf(inputs_dict, name='template_map')
 
     assert '--output-spaces' not in str(exc.value)
+
+
+def test_template_mapper_skips_multi_volume_images(tmp_path, monkeypatch):
+    """Images with several volumes are skipped, and the 3D scalars are still mapped.
+
+    MAPMRI's ``param-mapcoeffs`` is 4D, which made ApplyTransforms fail the whole node
+    (PennLINC/qsirecon#421).
+    """
+    warped = []
+    warnings = []
+
+    class FakeApplyTransforms:
+        """Copy the input image, because ANTs is not available to the unit tests."""
+
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def run(self):
+            warped.append(self.kwargs['input_image'])
+            shutil.copyfile(self.kwargs['input_image'], self.kwargs['output_image'])
+
+    monkeypatch.setattr(scalar_mapping.ants, 'ApplyTransforms', FakeApplyTransforms)
+    monkeypatch.setattr(
+        scalar_mapping.LOGGER,
+        'warning',
+        lambda msg, *args: warnings.append(msg % args),
+    )
+
+    # An image with a trailing singleton dimension is still a single scalar map.
+    shapes = {'rtop': (3, 4, 5), 'mapcoeffs': (3, 4, 5, 22), 'msd': (3, 4, 5, 1)}
+    paths = {}
+    recon_scalars = []
+    for param, shape in shapes.items():
+        path = tmp_path / f'sub-01_space-ACPC_model-mapmri_param-{param}_dwimap.nii.gz'
+        nb.Nifti1Image(np.ones(shape, dtype=np.float32), np.eye(4)).to_filename(path)
+        paths[param] = str(path)
+        recon_scalars.append({'path': str(path), 'bids': {'model': 'mapmri', 'param': param}})
+
+    transform = tmp_path / 'xfm.h5'
+    transform.touch()
+    work_dir = tmp_path / 'work'
+    work_dir.mkdir()
+
+    mapper = scalar_mapping.TemplateMapper(
+        recon_scalars=recon_scalars,
+        template_reference_image=paths['rtop'],
+        to_template_transform=str(transform),
+        template_space='MNI152NLin2009cAsym',
+    )
+    outputs = mapper.run(cwd=str(work_dir)).outputs
+
+    assert warped == [paths['rtop'], paths['msd']]
+    assert len(outputs.template_space_scalars) == 2
+    mapped_params = [info['bids']['param'] for info in outputs.template_space_scalar_info]
+    assert mapped_params == ['rtop', 'msd']
+    assert len(warnings) == 1
+    assert paths['mapcoeffs'] in warnings[0]
+    assert '(3, 4, 5, 22)' in warnings[0]
