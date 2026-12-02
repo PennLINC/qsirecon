@@ -331,6 +331,91 @@ def test_collect_anatomical_data_missing_transform_error(tmp_path_factory):
     assert status['output_space_xfms'] == []
 
 
+def test_collect_anatomical_data_native_frame_anat(tmp_path_factory):
+    """AC-PC anatomicals are used when QSIPrep also wrote them in the anatomical frame.
+
+    With ``anat`` or ``dwiref`` among QSIPrep's output spaces, the preprocessed T1w,
+    brain mask and dseg are also written with no ``space`` entity, which the queries
+    would otherwise match next to the ``space-ACPC`` files.
+    """
+    layout = _layout_from_skeleton(
+        tmp_path_factory,
+        'native_frame_anat.yml',
+        'test_collect_anatomical_data_native_frame_anat',
+    )
+
+    anat_data, status = xbids.collect_anatomical_data(
+        layout=layout,
+        subject_id='01',
+        session_id=Query.NONE,
+        needs_anat_transform=True,
+        bids_filters={},
+    )
+    assert status['has_qsiprep_anat'] is True
+    assert status['has_qsiprep_anat_transforms'] is True
+    assert anat_data['acpc_preproc'].endswith('sub-01_space-ACPC_desc-preproc_T1w.nii.gz')
+    assert anat_data['acpc_brain_mask'].endswith('sub-01_space-ACPC_desc-brain_mask.nii.gz')
+    assert anat_data['acpc_seg'].endswith('sub-01_space-ACPC_dseg.nii.gz')
+    assert anat_data['acpc_aseg'].endswith('sub-01_space-ACPC_desc-aseg_dseg.nii.gz')
+
+
+def test_collect_anatomical_data_no_space_anat(tmp_path_factory):
+    """Anatomicals with no ``space`` entity are still used when there is no AC-PC copy."""
+    skeleton = {
+        '01': [
+            {
+                'anat': [
+                    {'desc': 'preproc', 'suffix': 'T1w', 'extension': '.nii.gz'},
+                    {'desc': 'brain', 'suffix': 'mask', 'extension': '.nii.gz'},
+                    {'suffix': 'dseg', 'extension': '.nii.gz'},
+                ],
+            },
+        ],
+    }
+    bids_dir = tmp_path_factory.mktemp('test_collect_anatomical_data_no_space_anat') / 'bids'
+    generate_bids_skeleton(str(bids_dir), skeleton)
+    layout = BIDSLayout(bids_dir, validate=False, config=['bids', 'derivatives'])
+
+    anat_data, status = xbids.collect_anatomical_data(
+        layout=layout,
+        subject_id='01',
+        session_id=Query.NONE,
+        needs_anat_transform=False,
+        bids_filters={},
+    )
+    assert status['has_qsiprep_anat'] is True
+    assert anat_data['acpc_preproc'].endswith('sub-01_desc-preproc_T1w.nii.gz')
+    assert anat_data['acpc_brain_mask'].endswith('sub-01_desc-brain_mask.nii.gz')
+    assert anat_data['acpc_seg'].endswith('sub-01_dseg.nii.gz')
+
+
+def test_get_iterable_dwis_and_anats_native_frame_anat(tmp_path_factory):
+    """The ACPC DWI is paired with the AC-PC T1w, not the anatomical-frame one.
+
+    The ``space-anat`` DWI is not selected, because only ``T1w`` and ``ACPC`` DWIs are.
+    """
+    layout = _layout_from_skeleton(
+        tmp_path_factory,
+        'native_frame_anat.yml',
+        'test_get_iterable_dwis_and_anats_native_frame_anat',
+    )
+    dwis_and_anats = xbids.get_iterable_dwis_and_anats(layout=layout)
+    assert len(dwis_and_anats) == 1
+    dwi, anat = dwis_and_anats[0]
+    assert dwi.entities['space'] == 'ACPC'
+    assert anat.entities['space'] == 'ACPC'
+
+
+def test_prefer_acpc_space():
+    """Test _prefer_acpc_space."""
+    acpc = SimpleNamespace(entities={'space': 'ACPC'})
+    no_space = SimpleNamespace(entities={})
+
+    assert xbids._prefer_acpc_space([no_space, acpc]) == [acpc]
+    assert xbids._prefer_acpc_space([no_space]) == [no_space]
+    assert xbids._prefer_acpc_space([]) == []
+
+
 def test_collect_anatomical_data_no_session():
     """A session filter of None means no anatomical image was paired with the DWI."""
     anat_data, status = xbids.collect_anatomical_data(

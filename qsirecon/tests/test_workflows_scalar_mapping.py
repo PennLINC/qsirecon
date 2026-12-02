@@ -71,7 +71,7 @@ def _build(tmp_path, monkeypatch, output_space_xfms):
 )
 def test_scalar_to_template_wf_needs_template(inputs_dict):
     """Mapping scalars to a template fails clearly when there is no template space."""
-    with pytest.raises(ValueError, match='requires ACPC-to-template transforms'):
+    with pytest.raises(ValueError, match='requires transforms between AC-PC and'):
         init_scalar_to_template_wf(inputs_dict=inputs_dict)
 
 
