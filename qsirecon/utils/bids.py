@@ -152,6 +152,8 @@ def collect_participants(bids_dir, participant_label=None, strict=False, bids_va
 # from its primary anatomical image (the T1w unless ``--anat-modality T2w`` was used) and
 # only coregisters the other modality to it, so the T1w is the safer spatial reference.
 ANAT_MODALITY_PREFERENCE = ('T1w', 'T2w')
+#: The ``space`` entity of QSIPrep's AC-PC-aligned anatomical derivatives.
+ACPC_SPACE = 'ACPC'
 
 
 def _select_preferred_anat(files):
@@ -174,6 +176,31 @@ def _select_preferred_anat(files):
         if matching:
             return matching
     return files
+
+
+def _prefer_acpc_space(files):
+    """Keep only the AC-PC-space files when some candidates have no ``space`` entity.
+
+    QSIPrep writes its anatomical derivatives in AC-PC space (``space-ACPC``).
+    When ``anat`` or ``dwiref`` is among its ``--output-spaces``, it also writes the
+    preprocessed anatomical image, brain mask and ``dseg`` in the anatomical frame before
+    AC-PC alignment, with no ``space`` entity, as fMRIPrep names its native-space outputs.
+    Those images are not aligned with the ``space-ACPC`` DWI.
+    Older QSIPrep derivatives gave the AC-PC images no ``space`` entity, so files
+    without one are kept when no ``space-ACPC`` file is present.
+
+    Parameters
+    ----------
+    files : :obj:`list` of :obj:`bids.layout.BIDSFile`
+        Candidate files, possibly mixing ``space-ACPC`` files and files with no ``space``.
+
+    Returns
+    -------
+    :obj:`list` of :obj:`bids.layout.BIDSFile`
+        The ``space-ACPC`` files in ``files``, or ``files`` unchanged if there are none.
+    """
+    acpc_files = [f for f in files if f.entities.get('space') == ACPC_SPACE]
+    return acpc_files or files
 
 
 def _describe_query(name, query, files, subject_id, session_id):
@@ -223,6 +250,12 @@ def collect_anatomical_data(
     transforms between AC-PC and template space.
     Every query is run for the requested subject and session, and must match at most
     one file.
+
+    The image queries accept files in AC-PC space or with no ``space`` entity, as older
+    QSIPrep derivatives named them.
+    When both match, as when QSIPrep also wrote its anatomicals in the unaligned
+    anatomical frame for an ``anat`` or ``dwiref`` output space, the ``space-ACPC`` files
+    are kept (see :func:`_prefer_acpc_space`).
 
     The ``acpc_preproc`` query accepts either a T1w or a T2w image.
     When QSIPrep was run with a T1w and a T2w it writes both to the ``anat`` folder,
@@ -324,6 +357,15 @@ def collect_anatomical_data(
             subject_id,
             session_id,
         )
+
+        acpc_found = _prefer_acpc_space(found)
+        if len(acpc_found) < len(found):
+            ignored = [f.path for f in found if f not in acpc_found]
+            LOGGER.info(
+                f'Both AC-PC-space and unaligned files matched the "{name}" query. '
+                'Using the space-ACPC file(s) and ignoring:\n\t' + '\n\t'.join(ignored)
+            )
+            found = acpc_found
 
         if name == 'acpc_preproc' and len(found) > 1:
             preferred = _select_preferred_anat(found)
@@ -701,6 +743,7 @@ def get_iterable_dwis_and_anats(layout, bids_filters=None):
     For each DWI, the anatomical candidates are the ``T1w`` and ``T2w`` images in AC-PC
     space (or without a ``space`` entity) from the DWI's own session or, if that session
     has none, from the subject level.
+    The ``space-ACPC`` images are preferred over ones without a ``space`` entity.
     When both a T1w and a T2w are available, the modality listed first in
     :data:`ANAT_MODALITY_PREFERENCE` is chosen.
 
@@ -761,7 +804,7 @@ def get_iterable_dwis_and_anats(layout, bids_filters=None):
             anat_scan = None
         else:
             best_anat_source = session_level_anats or subject_level_anats
-            anat_scan = _select_preferred_anat(best_anat_source)[0]
+            anat_scan = _select_preferred_anat(_prefer_acpc_space(best_anat_source))[0]
 
         dwis_and_anats.append((dwi_scan, anat_scan))
     return dwis_and_anats

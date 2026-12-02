@@ -80,6 +80,21 @@ so they are used the same way regardless of which image was found.
 - **No anatomical image** (*QSIPrep* run with ``--anat-modality none``):
   see the next section.
 
+*QSIPrep* writes the transforms between AC-PC and a template only for the templates
+listed in its ``--output-spaces``.
+Atlases (``--atlases``), structural connectivity and ``template_map`` nodes need the
+transforms for ``MNI152NLin2009cAsym`` (``MNIInfant`` with ``--infant``).
+If *QSIPrep* 26.2 was run without ``--output-spaces``, which then lists no template,
+rerun it with, for example, ``--output-spaces acpc:res-nativemin MNI152NLin2009cAsym``.
+*QSIPrep* names infant template transforms with their cohort
+(``from-ACPC_to-MNIInfant+2_mode-image_xfm.h5``), which ``--infant`` does not find on its
+own; select them with a ``--bids-filter-file`` containing::
+
+    {
+        "acpc_to_template_xfm": {"to": "MNIInfant+2"},
+        "template_to_acpc_xfm": {"from": "MNIInfant+2"}
+    }
+
 The anatomical image is used as the registration target for FreeSurfer data
 (see :ref:`include_freesurfer`), as the underlay for the scalar-map figures in the
 reports, and to name some anatomical outputs.
