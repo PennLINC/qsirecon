@@ -741,8 +741,8 @@ def get_iterable_dwis_and_anats(layout, bids_filters=None):
     The ``dwi`` entry of ``bids_filters`` is added to that query, and its values replace
     the defaults for the same entities.
     For each DWI, the anatomical candidates are the ``T1w`` and ``T2w`` images in AC-PC
-    space (or without a ``space`` entity) from the DWI's own session or, if that session
-    has none, from the subject level.
+    space (or without a ``space`` entity) from the DWI's own subject, in the DWI's own
+    session or, if that session has none, at the subject level.
     The ``space-ACPC`` images are preferred over ones without a ``space`` entity.
     When both a T1w and a T2w are available, the modality listed first in
     :data:`ANAT_MODALITY_PREFERENCE` is chosen.
@@ -784,7 +784,9 @@ def get_iterable_dwis_and_anats(layout, bids_filters=None):
     dwi_files = layout.get(**dwi_query)
 
     for dwi_scan in dwi_files:
+        subject = dwi_scan.entities['subject']
         subject_level_anats = layout.get(
+            subject=subject,
             suffix=['T1w', 'T2w'],
             session=Query.NONE,
             space=[Query.NONE, 'ACPC'],
@@ -794,6 +796,7 @@ def get_iterable_dwis_and_anats(layout, bids_filters=None):
         session_level_anats = []
         if dwi_session := dwi_scan.entities.get('session'):
             session_level_anats = layout.get(
+                subject=subject,
                 suffix=['T1w', 'T2w'],
                 session=dwi_session,
                 space=[Query.NONE, 'ACPC'],
