@@ -300,6 +300,8 @@ def collect_anatomical_data(
         - ``has_qsiprep_anat``: both ``acpc_preproc`` and ``acpc_brain_mask`` were found.
         - ``has_qsiprep_anat_transforms``: both ``acpc_to_template_xfm`` and
           ``template_to_acpc_xfm`` were found.
+        - ``has_qsiprep_probsegs``: the CSF, GM, and WM probability maps were all found.
+          They are optional, because recent versions of QSIPrep do not write them.
         - ``template_output_space``: the template named in the transforms,
           or ``None`` if no transforms were found.
 
@@ -326,6 +328,7 @@ def collect_anatomical_data(
         LOGGER.warning('Assuming no anatomical data.')
         status['has_qsiprep_anat'] = False
         status['has_qsiprep_anat_transforms'] = False
+        status['has_qsiprep_probsegs'] = False
         return anat_data, status
 
     _spec = yaml.safe_load(load_data.readable('io_spec.yaml').read_text())
@@ -407,6 +410,11 @@ def collect_anatomical_data(
                 f'{descriptions[name]}'
             )
             status['has_qsiprep_anat'] = False
+
+    # Recent versions of QSIPrep do not write tissue probability maps, so they are optional.
+    status['has_qsiprep_probsegs'] = all(
+        anat_data[name] for name in ('acpc_csf_probseg', 'acpc_gm_probseg', 'acpc_wm_probseg')
+    )
 
     status['has_qsiprep_anat_transforms'] = True
     for name in ('acpc_to_template_xfm', 'template_to_acpc_xfm'):

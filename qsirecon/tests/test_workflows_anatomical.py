@@ -131,6 +131,7 @@ def test_dwi_anat_wf_with_template(build_config):
         has_freesurfer_5tt_hsvs=False,
         has_qsiprep_anat=True,
         has_qsiprep_anat_transforms=True,
+        has_qsiprep_probsegs=True,
         has_freesurfer=False,
         extras_to_make=[],
         name='dwi_anat_wf',
@@ -144,6 +145,7 @@ def test_dwi_anat_wf_with_template(build_config):
     provided = qsiprep_output_names + anatomical_workflow_outputs
     assert _unconnected_mandatory_inputs(wf, provided) == []
     assert status['template_output_space'] == 'MNI152NLin2009cAsym'
+    assert status['has_qsiprep_probsegs'] is True
 
 
 def test_anat_wfs_freesurfer_only_hsvs(build_config, monkeypatch):

@@ -1,17 +1,20 @@
 #!/usr/bin/env python
-"""Pre-fetch the pyAFQ bundle templates that QSIRecon's pyAFQ workflows use.
+"""Pre-fetch the pyAFQ bundle templates and SynthSeg2 model that QSIRecon's workflows use.
 
 pyAFQ downloads its templates from figshare into ``$AFQ_HOME`` (``~/AFQ_data`` by default)
-the first time a bundle dictionary needs them. Caching them in the Docker image keeps that
-network access out of every run and out of CI.
+the first time a bundle dictionary needs them, and the SynthSeg2 model the first time it has to
+segment an anatomical image that came without tissue probability maps. Caching them in the Docker
+image keeps that network access out of every run and out of CI.
 
 The files are downloaded with a plain ``urllib`` request rather than through DIPY's fetcher.
 DIPY 1.12 sends browser-like headers to figshare, which answers them with a bot-check page
 instead of the file, and pyAFQ does not verify checksums, so the page would be cached as a
-corrupt ``.nii.gz``. Each download is checked to be gzip data before it is written.
+corrupt ``.nii.gz``. Each template is checked to be gzip data, and the model is checked against
+pyAFQ's checksum, before it is written.
 """
 
 import argparse
+import hashlib
 import logging
 import os
 import os.path as op
@@ -27,8 +30,13 @@ N_ATTEMPTS = 5
 LOGGER = logging.getLogger('fetch_afq_templates')
 
 
-def _download(fname, url, **kwargs):
-    """Download ``url`` to ``fname`` with a plain client, retrying until the data is gzip.
+def _is_gzip(data):
+    """Check that ``data`` starts like a gzip file."""
+    return data[:2] == GZIP_MAGIC
+
+
+def _download(fname, url, is_valid=_is_gzip, **kwargs):
+    """Download ``url`` to ``fname`` with a plain client, retrying until the data is valid.
 
     Replaces ``dipy.data.fetcher._get_file_data`` while the pyAFQ fetchers run, so pyAFQ's
     own file lists decide what is downloaded. Extra keyword arguments from DIPY are ignored.
@@ -43,13 +51,13 @@ def _download(fname, url, **kwargs):
         except OSError as err:
             LOGGER.warning(f'Attempt {attempt} for {url} failed: {err}')
         else:
-            if data[:2] == GZIP_MAGIC:
+            if is_valid(data):
                 with open(fname, 'wb') as fobj:
                     fobj.write(data)
 
                 return
 
-            LOGGER.warning(f'Attempt {attempt} for {url} did not return gzip data')
+            LOGGER.warning(f'Attempt {attempt} for {url} did not return the expected file')
 
         time.sleep(2**attempt)
 
@@ -78,6 +86,27 @@ def fetch_all():
     return folders
 
 
+def fetch_synthseg():
+    """Fetch the SynthSeg2 model that pyAFQ uses to estimate tissue probability maps.
+
+    pyAFQ's own fetcher also downloads the cortical parcellation and hypothalamus models, which
+    QSIRecon does not use, so only the whole-brain model is downloaded here.
+    """
+    import AFQ.data.fetch as afd
+
+    index = afd.synthseg_fnames.index('synthseg2.onnx')
+    md5 = afd.synthseg_md5_hashes[index]
+    # The folder is the one that AFQ.nn.synthseg looks in
+    path = op.join(afd.afq_home, 'synthseg_onnx', afd.synthseg_fnames[index])
+    os.makedirs(op.dirname(path), exist_ok=True)
+    _download(
+        path,
+        afd.baseurl + afd.synthseg_remote_fnames[index],
+        is_valid=lambda data: hashlib.md5(data, usedforsecurity=False).hexdigest() == md5,
+    )
+    LOGGER.info(f'{path} is in place')
+
+
 def check_all(folders):
     """Make sure every expected file is present and is a readable NIfTI image."""
     n_files = 0
@@ -100,14 +129,14 @@ def check_all(folders):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(
-        description='Pre-cache the pyAFQ templates that QSIRecon needs',
+        description='Pre-cache the pyAFQ templates and SynthSeg2 model that QSIRecon needs',
     )
     parser.add_argument(
         '--afq-dir',
         type=os.path.abspath,
         help=(
-            'Directory to save templates in. '
-            'If not provided, templates will be saved to `$AFQ_HOME` or `${HOME}/AFQ_data`.'
+            'Directory to save the files in. '
+            'If not provided, they will be saved to `$AFQ_HOME` or `${HOME}/AFQ_data`.'
         ),
     )
     opts = parser.parse_args()
@@ -117,3 +146,4 @@ if __name__ == '__main__':
         os.environ['AFQ_HOME'] = opts.afq_dir
 
     check_all(fetch_all())
+    fetch_synthseg()

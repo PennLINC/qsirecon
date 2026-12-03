@@ -449,6 +449,7 @@ def init_dwi_recon_anatomical_workflow(
     extras_to_make,
     name,
     template_output_space,
+    has_qsiprep_probsegs=False,
     prefer_dwi_mask=False,
 ):
     """Build the DWI-specific anatomical data for one preprocessed DWI series.
@@ -511,6 +512,9 @@ def init_dwi_recon_anatomical_workflow(
     template_output_space : :obj:`str` or None
         Name of the template that the transforms map to
         (for example ``'MNI152NLin2009cAsym'``), or ``None`` if there are no transforms.
+    has_qsiprep_probsegs : :obj:`bool`, optional
+        Whether CSF, GM, and WM probability maps are available.
+        Only passed through to the returned status.
     prefer_dwi_mask : :obj:`bool`, optional
         Estimate the brain mask from the DWI even when an anatomical mask is available.
 
@@ -554,7 +558,8 @@ def init_dwi_recon_anatomical_workflow(
     status : :obj:`dict`
         The availability flags after this workflow has run, with the keys
         ``has_qsiprep_5tt_hsvs``, ``has_freesurfer_5tt_hsvs``, ``has_qsiprep_anat``,
-        ``has_qsiprep_anat_transforms``, and ``template_output_space``.
+        ``has_qsiprep_anat_transforms``, ``has_qsiprep_probsegs``, and
+        ``template_output_space``.
         ``has_qsiprep_anat`` becomes ``True`` when FreeSurfer files were substituted for
         the preprocessed anatomical image.
         These keys are merged into the ``inputs_dict`` that reconstruction nodes receive.
@@ -604,6 +609,7 @@ def init_dwi_recon_anatomical_workflow(
             'has_freesurfer_5tt_hsvs': has_freesurfer_5tt_hsvs,
             'has_qsiprep_anat': has_qsiprep_anat,
             'has_qsiprep_anat_transforms': has_qsiprep_anat_transforms,
+            'has_qsiprep_probsegs': has_qsiprep_probsegs,
             'template_output_space': template_output_space,
         }
 
