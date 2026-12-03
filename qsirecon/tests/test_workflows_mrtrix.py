@@ -3,7 +3,12 @@
 import pytest
 
 from qsirecon import config
-from qsirecon.workflows.recon.mrtrix import init_mrtrix_csd_recon_wf
+from qsirecon.data import load as load_data
+from qsirecon.utils.misc import load_yaml
+from qsirecon.workflows.recon.mrtrix import (
+    init_mrtrix_csd_recon_wf,
+    init_mrtrix_tractography_wf,
+)
 
 
 @pytest.fixture
@@ -86,3 +91,60 @@ def test_precomputed_relative_path_rejected(mrtrix_config):
     """Relative precomputed response paths fail at build time."""
     with pytest.raises(ValueError, match='must be an absolute path'):
         _build_precomputed_wf('csd', {'wm_txt': 'wm.txt'})
+
+
+def _build_tractography_wf(spec_name, has_5tt):
+    """Build the tractography node of a built-in recon spec."""
+    spec = load_yaml(load_data(f'pipelines/{spec_name}.yaml'))
+    (node_spec,) = [node for node in spec['nodes'] if node['action'] == 'tractography']
+    return init_mrtrix_tractography_wf(
+        {'has_qsiprep_5tt_hsvs': has_5tt},
+        name=node_spec['name'],
+        qsirecon_suffix=node_spec['qsirecon_suffix'],
+        params=node_spec['parameters'],
+    )
+
+
+def _act_connected(wf, node_name):
+    """Check whether the inputnode's HSVS 5tt image is connected to a node's act_file."""
+    edge = wf._graph.get_edge_data(wf.get_node('inputnode'), wf.get_node(node_name))
+    return ('qsiprep_5tt_hsvs', 'act_file') in edge['connect']
+
+
+@pytest.mark.parametrize(
+    'spec_name',
+    ['mrtrix_multishell_msmt_ACT-fast', 'mrtrix_singleshell_ss3t_ACT-fast'],
+)
+@pytest.mark.parametrize('has_5tt', [True, False])
+def test_act_fast_rejected(mrtrix_config, spec_name, has_5tt):
+    """ACT-fast specs fail at build time instead of running without ACT (#447)."""
+    with pytest.raises(ValueError, match='ACT-hsvs'):
+        _build_tractography_wf(spec_name, has_5tt=has_5tt)
+
+
+@pytest.mark.parametrize(
+    'spec_name',
+    [
+        'mrtrix_multishell_msmt_ACT-hsvs',
+        'mrtrix_singleshell_ss3t_ACT-hsvs',
+        'csdsi_3dshore',
+    ],
+)
+def test_act_hsvs_requires_5tt(mrtrix_config, spec_name):
+    """ACT specs request a 5tt image, use it, and fail at build time without it (#447)."""
+    spec = load_yaml(load_data(f'pipelines/{spec_name}.yaml'))
+    assert spec['anatomical'] == ['mrtrix_5tt_hsvs']
+
+    wf = _build_tractography_wf(spec_name, has_5tt=True)
+    assert _act_connected(wf, 'tractography')
+    assert _act_connected(wf, 'tck_sift2')
+
+    with pytest.raises(ValueError, match='no HSVS 5tt image'):
+        _build_tractography_wf(spec_name, has_5tt=False)
+
+
+def test_no_act_without_5tt(mrtrix_config):
+    """Tractography without ACT does not need a 5tt image."""
+    wf = _build_tractography_wf('mrtrix_multishell_msmt_noACT', has_5tt=False)
+    assert not _act_connected(wf, 'tractography')
+    assert not _act_connected(wf, 'tck_sift2')
