@@ -371,6 +371,8 @@ Only 3D scalar maps are mapped to the template.
 Images with more than one volume, such as the MAPMRI coefficients
 (``param-mapcoeffs``), are skipped with a warning and are only written in subject
 native space.
+The tensor components from DSI Studio (``param-txx`` to ``param-tzz``) are also only written
+in subject native space, because warping them separately would not rotate the tensor.
 
 .. _scalars_to_bundles:
 

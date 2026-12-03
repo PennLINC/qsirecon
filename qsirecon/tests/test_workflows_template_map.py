@@ -8,6 +8,7 @@ import pytest
 
 from qsirecon import config
 from qsirecon.interfaces import scalar_mapping
+from qsirecon.interfaces.recon_scalars import DSIStudioReconScalars
 from qsirecon.workflows.recon.scalar_mapping import init_scalar_to_template_wf
 
 DWI_FILE = 'sub-01_space-ACPC_res-nativemin_desc-preproc_dwi.nii.gz'
@@ -77,18 +78,15 @@ def test_template_map_without_anatomical_data(monkeypatch):
     assert '--output-spaces' not in str(exc.value)
 
 
-def test_template_mapper_skips_multi_volume_images(tmp_path, monkeypatch):
-    """Images with several volumes are skipped, and the 3D scalars are still mapped.
+@pytest.fixture
+def warped(monkeypatch):
+    """Replace ApplyTransforms with a copy, and list the images it was run on.
 
-    MAPMRI's ``param-mapcoeffs`` is 4D, which made ApplyTransforms fail the whole node
-    (PennLINC/qsirecon#421).
+    ANTs is not available to the unit tests.
     """
     warped = []
-    warnings = []
 
     class FakeApplyTransforms:
-        """Copy the input image, because ANTs is not available to the unit tests."""
-
         def __init__(self, **kwargs):
             self.kwargs = kwargs
 
@@ -97,6 +95,16 @@ def test_template_mapper_skips_multi_volume_images(tmp_path, monkeypatch):
             shutil.copyfile(self.kwargs['input_image'], self.kwargs['output_image'])
 
     monkeypatch.setattr(scalar_mapping.ants, 'ApplyTransforms', FakeApplyTransforms)
+    return warped
+
+
+def test_template_mapper_skips_multi_volume_images(tmp_path, monkeypatch, warped):
+    """Images with several volumes are skipped, and the 3D scalars are still mapped.
+
+    MAPMRI's ``param-mapcoeffs`` is 4D, which made ApplyTransforms fail the whole node
+    (PennLINC/qsirecon#421).
+    """
+    warnings = []
     monkeypatch.setattr(
         scalar_mapping.LOGGER,
         'warning',
@@ -133,3 +141,41 @@ def test_template_mapper_skips_multi_volume_images(tmp_path, monkeypatch):
     assert len(warnings) == 1
     assert paths['mapcoeffs'] in warnings[0]
     assert '(3, 4, 5, 22)' in warnings[0]
+
+
+def test_template_mapper_skips_tensor_components(tmp_path, warped):
+    """DSI Studio's tensor components are skipped, and its other tensor maps are still mapped.
+
+    Each component is a 3D image, but warping them separately does not rotate the tensor.
+    """
+    components = ['txx', 'txy', 'txz', 'tyy', 'tyz', 'tzz']
+    files = {}
+    for param in ['dti_fa', *components]:
+        path = tmp_path / f'{param}.nii.gz'
+        nb.Nifti1Image(np.ones((3, 4, 5), dtype=np.float32), np.eye(4)).to_filename(path)
+        files[f'{param}_file'] = str(path)
+
+    transform = tmp_path / 'xfm.h5'
+    transform.touch()
+    work_dir = tmp_path / 'work'
+    work_dir.mkdir()
+
+    dwi_file = tmp_path / DWI_FILE
+    dwi_file.touch()
+    scalars = DSIStudioReconScalars(
+        source_file=str(dwi_file),
+        qsirecon_suffix='DSIStudio',
+        **files,
+    )
+    scalar_info = scalars.run(cwd=str(work_dir)).outputs.scalar_info
+    assert len(scalar_info) == len(files)
+
+    mapper = scalar_mapping.TemplateMapper(
+        recon_scalars=scalar_info,
+        template_reference_image=files['dti_fa_file'],
+        to_template_transform=str(transform),
+        template_space='MNI152NLin2009cAsym',
+    )
+    mapper.run(cwd=str(work_dir))
+
+    assert warped == [files['dti_fa_file']]
