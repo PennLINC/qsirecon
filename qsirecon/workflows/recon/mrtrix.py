@@ -679,7 +679,9 @@ def init_mrtrix_tractography_wf(
                 f'Node "{name}" requests anatomically constrained tractography (ACT) with a '
                 'FAST-based 5tt image (method_5tt: fast), which QSIRecon cannot create. '
                 'Use an ACT-hsvs recon spec (requires --fs-subjects-dir) for ACT, or a noACT '
-                'recon spec for tractography without anatomical constraints.'
+                'recon spec for tractography without anatomical constraints. '
+                'In a custom recon spec, set "method_5tt: hsvs" and list "mrtrix_5tt_hsvs" in the '
+                '"anatomical" section.'
             )
 
         if method_5tt != 'hsvs':

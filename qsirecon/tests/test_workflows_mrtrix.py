@@ -118,7 +118,7 @@ def _act_connected(wf, node_name):
 @pytest.mark.parametrize('has_5tt', [True, False])
 def test_act_fast_rejected(mrtrix_config, spec_name, has_5tt):
     """ACT-fast specs fail at build time instead of running without ACT (#447)."""
-    with pytest.raises(ValueError, match='ACT-hsvs'):
+    with pytest.raises(ValueError, match=r'ACT-hsvs.*method_5tt: hsvs'):
         _build_tractography_wf(spec_name, has_5tt=has_5tt)
 
 
