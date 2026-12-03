@@ -26,6 +26,7 @@ from nipype.utils.filemanip import fname_presuffix, split_filename, which
 from scipy.io.matlab import loadmat, savemat
 
 from .. import config
+from ..utils.multiproc import QSIReconMultiProcPlugin
 from .bids import get_bids_params
 
 LOGGER = logging.getLogger('nipype.interface')
@@ -429,12 +430,13 @@ class DSIStudioAtlasGraph(SimpleInterface):
         workflow.base_dir = runtime.cwd
         plugin_settings = {}
         if num_threads > 1:
-            plugin_settings['plugin'] = 'MultiProc'
-            plugin_settings['plugin_args'] = {
-                'raise_insufficient': False,
-                'maxtasksperchild': 1,
-                'n_procs': num_threads,
-            }
+            plugin_settings['plugin'] = QSIReconMultiProcPlugin(
+                plugin_args={
+                    'raise_insufficient': False,
+                    'maxtasksperchild': 1,
+                    'n_procs': num_threads,
+                },
+            )
         else:
             plugin_settings['plugin'] = 'Linear'
 
