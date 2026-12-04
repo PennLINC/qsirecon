@@ -60,46 +60,6 @@ def test_mrtrix_singleshell_ss3t_fod_autotrack(data_dir, output_dir, working_dir
 
 
 @pytest.mark.integration
-@pytest.mark.mrtrix_singleshell_ss3t_act
-def test_mrtrix_singleshell_ss3t_act(data_dir, output_dir, working_dir):
-    """Run reconstruction workflow tests.
-
-    Was in 3TissueReconTests.sh. I split it between this and the multi-shell test.
-
-    All supported reconstruction workflows get tested
-
-    This tests the following features:
-    - Blip-up + Blip-down DWI series for TOPUP/Eddy
-    - Eddy is run on a CPU
-    - Denoising is skipped
-    - A follow-up reconstruction using the dsi_studio_gqi workflow
-
-    Inputs
-    ------
-    - qsirecon single shell results (data/DSDTI_fmap)
-    """
-    TEST_NAME = 'mrtrix_singleshell_ss3t_act'
-
-    dataset_dir = download_test_data('singleshell_output', data_dir)
-    dataset_dir = os.path.join(dataset_dir, 'qsiprep')
-    out_dir = os.path.join(output_dir, TEST_NAME)
-    work_dir = os.path.join(working_dir, TEST_NAME)
-
-    parameters = [
-        dataset_dir,
-        out_dir,
-        'participant',
-        f'-w={work_dir}',
-        '--sloppy',
-        '--recon-spec=mrtrix_singleshell_ss3t_ACT-fast',
-        '--atlases',
-        'Gordon333Ext',
-    ]
-
-    _run_and_generate(TEST_NAME, parameters, test_main=False)
-
-
-@pytest.mark.integration
 @pytest.mark.mrtrix_multishell_msmt_hsvs
 def test_mrtrix_multishell_msmt_hsvs(data_dir, output_dir, working_dir):
     """Run reconstruction workflow tests.
@@ -772,7 +732,7 @@ def test_mrtrix3_recon(data_dir, output_dir, working_dir):
         'participant',
         f'-w={work_dir}',
         '--sloppy',
-        '--recon-spec=mrtrix_multishell_msmt_ACT-fast',
+        '--recon-spec=mrtrix_multishell_msmt_noACT',
         '--atlases',
         '4S156Parcels',
     ]

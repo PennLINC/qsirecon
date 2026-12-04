@@ -131,6 +131,7 @@ def test_dwi_anat_wf_with_template(build_config):
         has_freesurfer_5tt_hsvs=False,
         has_qsiprep_anat=True,
         has_qsiprep_anat_transforms=True,
+        has_qsiprep_probsegs=True,
         has_freesurfer=False,
         extras_to_make=[],
         name='dwi_anat_wf',
@@ -144,6 +145,7 @@ def test_dwi_anat_wf_with_template(build_config):
     provided = qsiprep_output_names + anatomical_workflow_outputs
     assert _unconnected_mandatory_inputs(wf, provided) == []
     assert status['template_output_space'] == 'MNI152NLin2009cAsym'
+    assert status['has_qsiprep_probsegs'] is True
 
 
 def test_anat_wfs_freesurfer_only_hsvs(build_config, monkeypatch):
@@ -196,6 +198,18 @@ def test_anat_wfs_freesurfer_only_hsvs(build_config, monkeypatch):
     # FreeSurfer's brain and aseg stand in for the preprocessed anatomical image and mask.
     assert dwi_status['has_qsiprep_anat'] is True
     assert dwi_status['has_qsiprep_anat_transforms'] is False
+
+
+@pytest.mark.parametrize('has_anat', [True, False])
+def test_highres_anat_wf_hsvs_requires_freesurfer(build_config, has_anat):
+    """Requesting a HSVS 5tt without FreeSurfer data fails with an informative error."""
+    with pytest.raises(Exception, match='FreeSurfer data is required'):
+        init_highres_recon_anatomical_wf(
+            subject_id='01',
+            session_id=None,
+            extras_to_make=['mrtrix_5tt_hsvs'],
+            status={**NO_ANAT_STATUS, 'has_qsiprep_anat': has_anat},
+        )
 
 
 def _mrtrix_grid(in_file):

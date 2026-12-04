@@ -60,7 +60,7 @@ The entry for this in the ``"nodes"`` list could look like:
           mtnormalize: true
           response:
               algorithm: dhollander
-      qsirecon_suffix: MRtrix3_act-FAST
+      qsirecon_suffix: MRtrix3_act-HSVS
       software: MRTrix3
 
 *QSIRecon* figures out which software to use based on the values specified
@@ -316,13 +316,13 @@ to MRtrix3 tractography.
   nodes:
   -   action: csd
       name: msmt_csd
-      qsirecon_suffix: MRtrix3_act-FAST
+      qsirecon_suffix: MRtrix3_act-HSVS
       software: MRTrix3
 
   -   action: tractography
       input: msmt_csd
       name: track_ifod2
-      qsirecon_suffix: MRtrix3_act-FAST
+      qsirecon_suffix: MRtrix3_act-HSVS
       software: MRTrix3
 
 .. note::

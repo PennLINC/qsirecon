@@ -45,8 +45,10 @@ For example, to reconstruct only the runs from session ``pre``::
 
     {"dwi": {"session": "pre"}}
 
-``--session-id`` also selects sessions, by leaving the other sessions out of the
-PyBIDS index.
+``--session-id`` also selects sessions, whether or not ``--bids-database-dir`` is used.
+When it is combined with a ``dwi`` filter, only the runs that match the filter and belong to
+one of the ``--session-id`` sessions are reconstructed.
+Runs without a session are not affected by ``--session-id``.
 
 
 .. _anatomical_image:
@@ -174,13 +176,9 @@ anatomical data.
 +=========================================+===================+===================+==============+
 |:ref:`mrtrix_multishell_msmt_ACT-hsvs`   |       Yes         |       Yes         |    Yes       |
 +-----------------------------------------+-------------------+-------------------+--------------+
-|:ref:`mrtrix_multishell_msmt_ACT-fast`   |       Yes         |       No          |    Yes       |
-+-----------------------------------------+-------------------+-------------------+--------------+
 |:ref:`mrtrix_multishell_msmt_noACT`      |       No          |       No          |    No        |
 +-----------------------------------------+-------------------+-------------------+--------------+
 |:ref:`mrtrix_singleshell_ss3t_ACT-hsvs`  |       Yes         |       Yes         |    No        |
-+-----------------------------------------+-------------------+-------------------+--------------+
-|:ref:`mrtrix_singleshell_ss3t_ACT-fast`  |       Yes         |       No          |    No        |
 +-----------------------------------------+-------------------+-------------------+--------------+
 |:ref:`mrtrix_singleshell_ss3t_noACT`     |       Yes         |       No          |    No        |
 +-----------------------------------------+-------------------+-------------------+--------------+
@@ -198,7 +196,7 @@ anatomical data.
 +-----------------------------------------+-------------------+-------------------+--------------+
 |:ref:`dipy_3dshore`                      |       No          |       No          | Recommended  |
 +-----------------------------------------+-------------------+-------------------+--------------+
-|:ref:`csdsi_3dshore`                     |       No          |       No          | Recommended  |
+|:ref:`csdsi_3dshore`                     |       Yes         |       Yes         | Recommended  |
 +-----------------------------------------+-------------------+-------------------+--------------+
 |:ref:`reorient_fslstd`                   |       No          |       No          |    No        |
 +-----------------------------------------+-------------------+-------------------+--------------+
