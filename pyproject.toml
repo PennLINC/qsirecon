@@ -33,7 +33,8 @@ dependencies = [
     "niworkflows >= 1.13,< 1.14",
     "packaging",  # for version string parsing
     "psutil <= 5.9.8",
-    "pyAFQ >= 3.4, < 4",
+    # The nn extra (onnxruntime) runs SynthSeg2 when there are no tissue probability maps.
+    "pyAFQ[nn] >= 3.4, < 4",
     "pybids",
     "pyyaml",
     "requests",

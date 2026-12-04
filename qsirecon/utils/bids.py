@@ -332,6 +332,8 @@ def collect_anatomical_data(
         - ``output_space_xfms``: one entry per requested output space and resolution,
           as returned by :func:`resolve_output_space_transforms`.
           Empty when the dataset has no anatomical-to-template transforms.
+        - ``has_qsiprep_probsegs``: the CSF, GM, and WM probability maps were all found.
+          They are optional, because recent versions of QSIPrep do not write them.
         - ``odf_rois_to_acpc_xfm``: the list of transforms, in the order ANTs takes
           them, that bring the ODF report ROIs from the template they are drawn in to
           the anatomical space, or ``None`` when they could not be found, in which case
@@ -364,6 +366,7 @@ def collect_anatomical_data(
         LOGGER.warning('Assuming no anatomical data.')
         status['has_qsiprep_anat'] = False
         status['has_qsiprep_anat_transforms'] = False
+        status['has_qsiprep_probsegs'] = False
         return anat_data, status
 
     _spec = yaml.safe_load(load_data.readable('io_spec.yaml').read_text())
@@ -466,6 +469,11 @@ def collect_anatomical_data(
                 f'{descriptions[name]}'
             )
             status['has_qsiprep_anat'] = False
+
+    # Recent versions of QSIPrep do not write tissue probability maps, so they are optional.
+    status['has_qsiprep_probsegs'] = all(
+        anat_data[name] for name in ('acpc_csf_probseg', 'acpc_gm_probseg', 'acpc_wm_probseg')
+    )
 
     has_direction = {
         'acpc_to_template_xfm': any(xfm.frm == ANAT_SPACE for xfm in dataset_edges),
@@ -982,16 +990,16 @@ def get_entity(filename, entity):
     return entity_value
 
 
-def get_iterable_dwis_and_anats(layout, bids_filters=None):
+def get_iterable_dwis_and_anats(layout, bids_filters=None, session_id=None):
     """Pair each preprocessed DWI with the anatomical image it should use.
 
-    DWIs are found by querying for ``dwi`` images in ``T1w`` or ``ACPC`` space in any
-    session.
+    DWIs are found by querying for ``desc-preproc`` ``dwi`` images in ``T1w`` or ``ACPC``
+    space in any session.
     The ``dwi`` entry of ``bids_filters`` is added to that query, and its values replace
     the defaults for the same entities.
     For each DWI, the anatomical candidates are the ``T1w`` and ``T2w`` images in AC-PC
-    space (or without a ``space`` entity) from the DWI's own session or, if that session
-    has none, from the subject level.
+    space (or without a ``space`` entity) from the DWI's own subject, in the DWI's own
+    session or, if that session has none, at the subject level.
     The ``space-ACPC`` images are preferred over ones without a ``space`` entity.
     When both a T1w and a T2w are available, the modality listed first in
     :data:`ANAT_MODALITY_PREFERENCE` is chosen.
@@ -1010,6 +1018,11 @@ def get_iterable_dwis_and_anats(layout, bids_filters=None):
         Only the ``dwi`` entry is used here.
         For example, ``{"dwi": {"session": "pre"}}`` selects the DWIs from session
         ``pre`` only.
+    session_id : :obj:`list` of :obj:`str` or None, optional
+        Session labels from ``--session-id``, without the ``ses-`` prefix.
+        DWIs from other sessions are dropped, after ``bids_filters`` is applied.
+        DWIs without a session are kept, as they are when the other sessions are left out
+        of the index (see :meth:`qsirecon.config.execution.init`).
 
     Returns
     -------
@@ -1025,15 +1038,21 @@ def get_iterable_dwis_and_anats(layout, bids_filters=None):
         'suffix': 'dwi',
         'session': Query.OPTIONAL,
         'space': ['T1w', 'ACPC'],
+        'desc': 'preproc',
         'extension': ['nii', 'nii.gz'],
     }
     dwi_query.update((bids_filters or {}).get('dwi', {}))
 
     dwis_and_anats = []
     dwi_files = layout.get(**dwi_query)
+    if session_id:
+        # An existing PyBIDS database may index sessions that were not requested.
+        dwi_files = [f for f in dwi_files if f.entities.get('session') in (None, *session_id)]
 
     for dwi_scan in dwi_files:
+        subject = dwi_scan.entities['subject']
         subject_level_anats = layout.get(
+            subject=subject,
             suffix=['T1w', 'T2w'],
             session=Query.NONE,
             space=[Query.NONE, 'ACPC'],
@@ -1043,6 +1062,7 @@ def get_iterable_dwis_and_anats(layout, bids_filters=None):
         session_level_anats = []
         if dwi_session := dwi_scan.entities.get('session'):
             session_level_anats = layout.get(
+                subject=subject,
                 suffix=['T1w', 'T2w'],
                 session=dwi_session,
                 space=[Query.NONE, 'ACPC'],

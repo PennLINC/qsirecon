@@ -782,7 +782,6 @@ class TensorReconstruction(DipyReconInterface):
 class _KurtosisReconstructionInputSpec(DipyReconInputSpec):
     kurtosis_clip_min = traits.Float(-0.42857142857142855, usedefault=True)
     kurtosis_clip_max = traits.Float(10.0, usedefault=True)
-    plot_reports = traits.Bool(True, usedefault=True)
 
 
 class _KurtosisReconstructionOutputSpec(DipyReconOutputSpec):

@@ -25,6 +25,16 @@ from niworkflows.interfaces.header import ValidateImage
 IFLOGGER = logging.getLogger('nipype.interface')
 
 
+def sanitize_lut_label(label):
+    """Format an atlas region name the way it is written to the lookup tables.
+
+    MRtrix and DSI Studio split lookup table lines on whitespace, so names cannot have spaces.
+    """
+    # TODO: Consider using special delimiters that can be replaced with spaces before
+    # output files are written.
+    return label.replace(' ', '-')
+
+
 class _AtlasLUTsInputSpec(BaseInterfaceInputSpec):
     atlas_labels_file = File(
         exists=True,
@@ -79,10 +89,9 @@ class AtlasLUTs(SimpleInterface):
         mrtrix_str = ''
         index_label_pairs = zip(atlas_labels_df['index'], atlas_labels_df['name'])
         for i_row, (index, label) in enumerate(index_label_pairs):
-            # TODO: Consider using special delimiters that can be replaced with spaces before
-            # output files are written.
-            orig_str += f'{index}\t{label.replace(" ", "-")}\n'
-            mrtrix_str += f'{i_row + 1}\t{label.replace(" ", "-")}\n'
+            lut_label = sanitize_lut_label(label)
+            orig_str += f'{index}\t{lut_label}\n'
+            mrtrix_str += f'{i_row + 1}\t{lut_label}\n'
 
         with open(orig_lut, 'w') as orig_f:
             orig_f.write(orig_str)

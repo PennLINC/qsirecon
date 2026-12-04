@@ -132,6 +132,8 @@ to workflows in *QSIRecon*'s documentation]\
 
     highres_anat_wfs = {}
     highres_anat_statuses = {}
+    # Atlas configs carry the transforms to one anatomical image, so each group has its own
+    atlas_configs_by_anat = {}
     for anat_num, (dwi_input, anat_input_file) in enumerate(dwis_and_anats):
         anat_key = _get_anat_key(dwi_input, anat_input_file)
         if anat_key in highres_anat_wfs:
@@ -257,6 +259,8 @@ to workflows in *QSIRecon*'s documentation]\
                 )
                 workflow.add_nodes([ds_atlas_labels_orig])
 
+        atlas_configs_by_anat[anat_key] = atlas_configs
+
     config.loggers.workflow.info(f'Found {len(anat_input_files)} high-res anatomicals to process')
 
     # Each template-space grid is made from one preprocessed DWI only, the one with the
@@ -290,7 +294,7 @@ to workflows in *QSIRecon*'s documentation]\
 
         # Create scan-specific anatomical data (mask, atlas configs, odf ROIs for reports)
         dwi_anat_wfs[dwi_file], dwi_available_anatomical_data = init_dwi_recon_anatomical_workflow(
-            atlas_configs=atlas_configs,
+            atlas_configs=atlas_configs_by_anat[anat_key],
             prefer_dwi_mask=False,
             needs_anat_transform=bool(config.execution.atlases),
             extras_to_make=spec.get('anatomical', []),

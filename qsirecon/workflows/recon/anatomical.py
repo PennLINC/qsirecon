@@ -447,6 +447,7 @@ def init_dwi_recon_anatomical_workflow(
     name,
     output_space_xfms=None,
     odf_rois_to_acpc_xfm=None,
+    has_qsiprep_probsegs=False,
     prefer_dwi_mask=False,
 ):
     """Build the DWI-specific anatomical data for one preprocessed DWI series.
@@ -514,6 +515,9 @@ def init_dwi_recon_anatomical_workflow(
     odf_rois_to_acpc_xfm : :obj:`list` of :obj:`str`, optional
         The transforms that bring the ODF report ROIs into the anatomical space, in the
         order ANTs takes them.
+    has_qsiprep_probsegs : :obj:`bool`, optional
+        Whether CSF, GM, and WM probability maps are available.
+        Only passed through to the returned status.
     prefer_dwi_mask : :obj:`bool`, optional
         Estimate the brain mask from the DWI even when an anatomical mask is available.
 
@@ -555,7 +559,8 @@ def init_dwi_recon_anatomical_workflow(
     status : :obj:`dict`
         The availability flags after this workflow has run, with the keys
         ``has_qsiprep_5tt_hsvs``, ``has_freesurfer_5tt_hsvs``, ``has_qsiprep_anat``,
-        ``has_qsiprep_anat_transforms``, ``output_space_xfms``, and ``has_odf_rois``.
+        ``has_qsiprep_anat_transforms``, ``has_qsiprep_probsegs``,
+        ``output_space_xfms``, and ``has_odf_rois``.
         ``has_qsiprep_anat`` becomes ``True`` when FreeSurfer files were substituted for
         the preprocessed anatomical image.
         ``has_odf_rois`` says whether the ROIs that the ODF figures are centered on could
@@ -607,6 +612,7 @@ def init_dwi_recon_anatomical_workflow(
             'has_freesurfer_5tt_hsvs': has_freesurfer_5tt_hsvs,
             'has_qsiprep_anat': has_qsiprep_anat,
             'has_qsiprep_anat_transforms': has_qsiprep_anat_transforms,
+            'has_qsiprep_probsegs': has_qsiprep_probsegs,
             # Build-time values for the nodes that write template-space outputs
             'output_space_xfms': list(output_space_xfms or []),
             # The ROIs that the ODF figures are centered on could be brought into DWI space

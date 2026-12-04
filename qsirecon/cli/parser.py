@@ -160,6 +160,10 @@ def _build_parser(**kwargs):
         for k, v in dct.items():
             if isinstance(v, list):
                 d[k] = [_process_value(val) for val in v]
+                if not all(isinstance(val, int) for val in d[k]):
+                    # The TOML config file cannot hold lists that mix numbers with strings
+                    # or queries. PyBIDS matches "2" and 2 to the same files.
+                    d[k] = [str(val) if isinstance(val, int) else val for val in d[k]]
             else:
                 d[k] = _process_value(v)
         return d
@@ -792,4 +796,5 @@ def parse_args(args=None, namespace=None):
     config.execution.processing_list = get_iterable_dwis_and_anats(
         layout=config.execution.layout,
         bids_filters=config.execution.bids_filters,
+        session_id=config.execution.session_id,
     )
