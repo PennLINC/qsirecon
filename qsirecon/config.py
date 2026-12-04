@@ -524,18 +524,21 @@ class execution(_Config):
             cls.bids_database_dir = _db_path
         cls.layout = cls._layout
         if cls.bids_filters:
+            import re
+
             from bids.layout import Query
 
             def _process_value(value):
-                """Convert string with "Query" in it to Query object."""
+                """Convert a serialized Query (e.g., "<Query.NONE: 1>") to a Query object."""
                 if isinstance(value, list):
                     return [_process_value(val) for val in value]
-                else:
-                    return (
-                        getattr(Query, value[7:-4])
-                        if not isinstance(value, Query) and 'Query' in value
-                        else value
-                    )
+
+                if isinstance(value, str) and (
+                    match := re.fullmatch(r'<Query\.(\w+): \d+>', value)
+                ):
+                    return Query[match.group(1)]
+
+                return value
 
             # unserialize pybids Query enum values
             for acq, filters in cls.bids_filters.items():
