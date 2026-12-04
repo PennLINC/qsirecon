@@ -174,18 +174,20 @@ This workflow uses the AFQ :footcite:p:`pyafq2` implemented in Python
 and then extract tissue properties along those pathways. See the `pyAFQ documentation <https://tractometry.org/pyAFQ/>`_ .
 
 pyAFQ (version 3 and later) requires anatomical images that are aligned with the DWI data:
-the preprocessed T1w image, its brain mask, and the CSF, GM and WM tissue probability maps
-that QSIPrep writes alongside it.
-The brain mask is used as the brain mask of the DWI data,
-and the tissue probability maps constrain tractography anatomically
-and define the white matter/gray matter interface in which tractography is seeded.
-Because these come from QSIPrep, pyAFQ's neural-network segmentation models are not needed.
+the preprocessed T1w image and its brain mask.
+The brain mask is used as the brain mask of the DWI data.
+pyAFQ also uses CSF, GM and WM tissue probability maps to constrain tractography anatomically
+and to define the white matter/gray matter interface in which tractography is seeded.
+If the preprocessed data include all three maps (``label-{CSF,GM,WM}_probseg``),
+as older versions of QSIPrep wrote them, QSIRecon passes them to pyAFQ.
+Otherwise, pyAFQ estimates them by segmenting the T1w image
+with SynthSeg2 :footcite:p:`synthseg,synthseg2`.
 Any pyAFQ parameter in the recon spec that the installed version of pyAFQ does not recognize
 is dropped with a warning in the log.
 
-pyAFQ loads its bundle templates from ``$AFQ_HOME`` (``~/AFQ_data`` by default) and downloads
-them from figshare when they are missing.
-The QSIRecon container image ships these templates, so containerized runs do not need network
+pyAFQ loads its bundle templates and the SynthSeg2 model from ``$AFQ_HOME``
+(``~/AFQ_data`` by default) and downloads them from figshare when they are missing.
+The QSIRecon container image ships these files, so containerized runs do not need network
 access for them.
 Outside the container, pyAFQ's own download can be answered by figshare with a bot-check page
 instead of the file, which later fails with an ``is not a gzip file`` or

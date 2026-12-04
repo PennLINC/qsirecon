@@ -1,15 +1,17 @@
 #!/usr/bin/env python
-"""Pre-fetch the pyAFQ bundle templates that QSIRecon's pyAFQ workflows use.
+"""Pre-fetch the pyAFQ bundle templates and SynthSeg2 model that QSIRecon's workflows use.
 
 pyAFQ downloads its templates from figshare into ``$AFQ_HOME`` (``~/AFQ_data`` by default)
-the first time a bundle dictionary needs them. Caching them in the Docker image keeps that
-network access out of every run and out of CI.
+the first time a bundle dictionary needs them, and the SynthSeg2 model the first time it has to
+segment an anatomical image that came without tissue probability maps. Caching them in the Docker
+image keeps that network access out of every run and out of CI.
 
 The files are downloaded with a plain ``urllib`` request rather than through DIPY's fetcher.
 DIPY 1.12 sends browser-like headers to figshare, which answers them with a bot-check page
 instead of the file, and pyAFQ does not verify checksums, so the page would be cached as a
 corrupt template. Each download is checked to start with the magic bytes of its file type
-before it is written, and the ORG-800 atlas files are also compared with pyAFQ's checksums.
+before it is written, and the ORG-800 atlas files and the SynthSeg2 model are also compared with
+pyAFQ's checksums.
 """
 
 import argparse
@@ -27,10 +29,12 @@ import dipy.data.fetcher as dipy_fetcher
 import nibabel as nb
 import numpy as np
 
-# First bytes of each file type that pyAFQ's templates come in (a .trx file is a zip archive)
+# First bytes of each file type that pyAFQ's files come in (a .trx file is a zip archive, and an
+# .onnx file is a protobuf message that starts with the tag of its version field)
 MAGIC = {
     '.gz': b'\x1f\x8b',
     '.npy': b'\x93NUMPY',
+    '.onnx': b'\x08',
     '.trx': b'PK\x03\x04',
 }
 N_ATTEMPTS = 5
@@ -125,6 +129,26 @@ def fetch_all():
     return folders
 
 
+def fetch_synthseg():
+    """Fetch the SynthSeg2 model that pyAFQ uses to estimate tissue probability maps.
+
+    pyAFQ's own fetcher also downloads the cortical parcellation and hypothalamus models, which
+    QSIRecon does not use, so only the whole-brain model is downloaded here.
+    """
+    import AFQ.data.fetch as afd
+
+    index = afd.synthseg_fnames.index('synthseg2.onnx')
+    # The folder is the one that AFQ.nn.synthseg looks in
+    path = op.join(afd.afq_home, 'synthseg_onnx', afd.synthseg_fnames[index])
+    os.makedirs(op.dirname(path), exist_ok=True)
+    _download(
+        path,
+        afd.baseurl + afd.synthseg_remote_fnames[index],
+        md5s=dict(zip(afd.synthseg_fnames, afd.synthseg_md5_hashes, strict=True)),
+    )
+    LOGGER.info(f'{path} is in place')
+
+
 def check_all(folders):
     """Make sure every expected file is present and readable, and compress the .trx files."""
     n_files = 0
@@ -151,14 +175,14 @@ def check_all(folders):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(
-        description='Pre-cache the pyAFQ templates that QSIRecon needs',
+        description='Pre-cache the pyAFQ templates and SynthSeg2 model that QSIRecon needs',
     )
     parser.add_argument(
         '--afq-dir',
         type=os.path.abspath,
         help=(
-            'Directory to save templates in. '
-            'If not provided, templates will be saved to `$AFQ_HOME` or `${HOME}/AFQ_data`.'
+            'Directory to save the files in. '
+            'If not provided, they will be saved to `$AFQ_HOME` or `${HOME}/AFQ_data`.'
         ),
     )
     opts = parser.parse_args()
@@ -168,3 +192,4 @@ if __name__ == '__main__':
         os.environ['AFQ_HOME'] = opts.afq_dir
 
     check_all(fetch_all())
+    fetch_synthseg()

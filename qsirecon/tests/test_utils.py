@@ -72,6 +72,7 @@ def test_collect_anatomical_data(tmp_path_factory):
     assert anat_data['acpc_csf_probseg'] is None
     assert anat_data['acpc_gm_probseg'] is None
     assert anat_data['acpc_wm_probseg'] is None
+    assert highres_anat_status['has_qsiprep_probsegs'] is False
     # This should be collected, but is not because the file is in a session folder.
     assert anat_data['orig_to_acpc_xfm'] is None
 
@@ -625,7 +626,42 @@ def test_collect_anatomical_data_no_session():
         'template_output_space': None,
         'has_qsiprep_anat': False,
         'has_qsiprep_anat_transforms': False,
+        'has_qsiprep_probsegs': False,
     }
+
+
+@pytest.mark.parametrize(
+    ('labels', 'has_probsegs'),
+    [
+        (('CSF', 'GM', 'WM'), True),
+        (('GM', 'WM'), False),
+        ((), False),
+    ],
+)
+def test_collect_anatomical_data_probsegs(tmp_path, labels, has_probsegs):
+    """Tissue probability maps are optional, and only usable when all three are present."""
+    anat = [
+        {'space': 'ACPC', 'desc': 'preproc', 'suffix': 'T1w', 'extension': '.nii.gz'},
+        {'space': 'ACPC', 'desc': 'brain', 'suffix': 'mask', 'extension': '.nii.gz'},
+    ]
+    anat += [
+        {'space': 'ACPC', 'label': label, 'suffix': 'probseg', 'extension': '.nii.gz'}
+        for label in labels
+    ]
+    bids_dir = tmp_path / 'bids'
+    generate_bids_skeleton(str(bids_dir), {'01': [{'anat': anat}]})
+    layout = BIDSLayout(bids_dir, validate=False, config=['bids', 'derivatives'])
+
+    anat_data, status = xbids.collect_anatomical_data(
+        layout=layout,
+        subject_id='01',
+        session_id=Query.NONE,
+        needs_anat_transform=False,
+    )
+    assert status['has_qsiprep_anat'] is True
+    assert status['has_qsiprep_probsegs'] is has_probsegs
+    for label in ('CSF', 'GM', 'WM'):
+        assert (anat_data[f'acpc_{label.lower()}_probseg'] is not None) is (label in labels)
 
 
 def test_get_iterable_dwis_and_anats_modalities(tmp_path_factory):

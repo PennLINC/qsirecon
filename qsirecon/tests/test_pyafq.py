@@ -80,16 +80,67 @@ def test_init_pyafq_wf_requires_anatomical_data():
         init_pyafq_wf({'has_qsiprep_anat': False}, name='afq', params={})
 
 
-def test_pyafq_interface_requires_pve_for_tractography(tmp_path):
-    """The interface refuses to let pyAFQ track without tissue probability maps."""
-    import nibabel as nib
+@pytest.mark.parametrize('has_probsegs', [True, False])
+@pytest.mark.parametrize('use_external_tracking', [True, False])
+def test_init_pyafq_wf_optional_probsegs(
+    tmp_path,
+    monkeypatch,
+    has_probsegs,
+    use_external_tracking,
+):
+    """Probability maps are only connected to pyAFQ when the preprocessed data have them."""
+    from qsirecon.workflows.recon.pyafq import init_pyafq_wf
+
+    monkeypatch.setattr(config.execution, 'output_dir', tmp_path)
+    monkeypatch.setattr(config.nipype, 'omp_nthreads', 1)
+    workflow = init_pyafq_wf(
+        {'has_qsiprep_anat': True, 'has_qsiprep_probsegs': has_probsegs},
+        name='afq',
+        params={'use_external_tracking': use_external_tracking},
+    )
+    edge = workflow._graph.get_edge_data(
+        workflow.get_node('inputnode'),
+        workflow.get_node('run_afq'),
+    )
+    connected = {dest for _, dest in edge['connect']}
+    assert {'t1_file', 'mask_file'} <= connected
+    probsegs = {'csf_probseg', 'gm_probseg', 'wm_probseg'}
+    assert connected & probsegs == (probsegs if has_probsegs else set())
+    # The boilerplate only mentions SynthSeg2 when pyAFQ has to run it
+    runs_synthseg = not has_probsegs and not use_external_tracking
+    assert ('SynthSeg2' in workflow.__desc__) is runs_synthseg
+
+
+@pytest.mark.parametrize(
+    ('probsegs', 'has_pve'),
+    [
+        (('csf_probseg', 'gm_probseg', 'wm_probseg'), True),
+        (('gm_probseg', 'wm_probseg'), False),
+        ((), False),
+    ],
+)
+def test_pyafq_interface_optional_probsegs(tmp_path, monkeypatch, probsegs, has_pve):
+    """Without a full set of probability maps, pyAFQ is left to its SynthSeg2 default."""
+    import nibabel as nb
     import numpy as np
+    from AFQ.definitions.image import PVEImages
 
-    from qsirecon.interfaces.pyafq import PyAFQRecon
+    from qsirecon.interfaces import pyafq
 
-    img = nib.Nifti1Image(np.zeros((2, 2, 2), dtype=np.float32), np.eye(4))
+    calls = []
+
+    class FakeParticipantAFQ:
+        def __init__(self, *args, **kwargs):
+            calls.append(kwargs)
+
+        def export_all(self):
+            pass
+
+    monkeypatch.setattr(pyafq, 'ParticipantAFQ', FakeParticipantAFQ)
+
+    img = nb.Nifti1Image(np.zeros((2, 2, 2), dtype=np.float32), np.eye(4))
     files = {}
-    for name in ('dwi_file', 't1_file', 'mask_file'):
+    for name in ('dwi_file', 't1_file', 'mask_file', *probsegs):
         files[name] = str(tmp_path / f'{name}.nii.gz')
         img.to_filename(files[name])
 
@@ -97,10 +148,23 @@ def test_pyafq_interface_requires_pve_for_tractography(tmp_path):
         files[name] = str(tmp_path / name)
         (tmp_path / name).write_text('0\n')
 
-    interface = PyAFQRecon(kwargs={}, **files)
-    interface.inputs.csf_probseg = None
-    with pytest.raises(ValueError, match='probability maps'):
-        interface.run(cwd=str(tmp_path))
+    pyafq.PyAFQRecon(kwargs={}, **files).run(cwd=str(tmp_path))
+
+    assert len(calls) == 1
+    if has_pve:
+        assert isinstance(calls[0]['pve'], PVEImages)
+    else:
+        assert 'pve' not in calls[0]
+
+
+def test_pyafq_can_run_synthseg():
+    """Without probability maps pyAFQ defaults to SynthSeg2, which needs onnxruntime."""
+    import AFQ.utils.bin as afb
+    from AFQ.tasks.utils import check_onnxruntime
+
+    assert afb.func_dict_to_arg_dict()['TISSUE']['pve']['default'] == 'synthseg'
+    # Raises an ImportError if onnxruntime is missing
+    check_onnxruntime('SynthSeg2', '')
 
 
 @pytest.mark.skipif(
