@@ -71,7 +71,7 @@ def init_amico_noddi_fit_wf(
     )
     omp_nthreads = config.nipype.omp_nthreads
 
-    plot_reports = params.pop('plot_reports', True)
+    plot_reports = not config.execution.skip_odf_reports
 
     recon_scalars = pe.Node(
         AMICOReconScalars(
