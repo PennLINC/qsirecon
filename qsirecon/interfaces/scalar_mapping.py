@@ -269,7 +269,9 @@ class TemplateMapper(ScalarMapper):
             new_metadata['path'] = output_fname
             if 'bids' not in new_metadata:
                 raise Exception(f'incomplete metadata spec {new_metadata}')
-            new_metadata['bids']['space'] = self.inputs.template_space
+            # A new dictionary, so that the entities of the scalar in the space of the DWI,
+            # and those of the same scalar in other template spaces, are left alone
+            new_metadata['bids'] = {**new_metadata['bids'], 'space': self.inputs.template_space}
             if isdefined(self.inputs.template_cohort):
                 new_metadata['bids']['cohort'] = self.inputs.template_cohort
             resampled_image_metadata.append(new_metadata)

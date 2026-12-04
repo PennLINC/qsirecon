@@ -19,7 +19,7 @@ ODF_REPORT_NODES = {
 }
 
 
-def _build_node_names(spec_name):
+def _build_node_names(spec_name, acpc_to_template_xfm):
     """Build a built-in spec for a multi-shell DWI with anatomical data and list its nodes."""
     inputs_dict = {
         'dwi_file': 'sub-01_space-ACPC_desc-preproc_dwi.nii.gz',
@@ -27,7 +27,14 @@ def _build_node_names(spec_name):
         'shell_scheme': 'multishell',
         'has_qsiprep_anat': True,
         'has_qsiprep_anat_transforms': True,
-        'template_output_space': 'MNI152NLin2009cAsym',
+        'output_space_xfms': [
+            {
+                'token': 'MNI152NLin2009cAsym',
+                'space': 'MNI152NLin2009cAsym',
+                'acpc_to_template_xfm': [acpc_to_template_xfm],
+                'transform_path': None,
+            },
+        ],
     }
     workflow = init_dwi_recon_workflow(
         workflow_spec=_load_recon_spec(spec_name),
@@ -49,11 +56,14 @@ def test_skip_odf_reports(tmp_path, monkeypatch, spec_name):
         lambda *args, **kwargs: ['Association_ArcuateFasciculusL'],
     )
 
+    acpc_to_template_xfm = tmp_path / 'sub-01_from-ACPC_to-MNI152NLin2009cAsym_mode-image_xfm.h5'
+    acpc_to_template_xfm.touch()
+
     monkeypatch.setattr(config.execution, 'skip_odf_reports', False)
-    all_nodes = _build_node_names(spec_name)
+    all_nodes = _build_node_names(spec_name, str(acpc_to_template_xfm))
 
     monkeypatch.setattr(config.execution, 'skip_odf_reports', True)
-    nodes_without_reports = _build_node_names(spec_name)
+    nodes_without_reports = _build_node_names(spec_name, str(acpc_to_template_xfm))
 
     assert nodes_without_reports == {
         node for node in all_nodes if node.split('.')[-1] not in ODF_REPORT_NODES
