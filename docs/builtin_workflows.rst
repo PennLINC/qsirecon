@@ -42,17 +42,12 @@ were calculated using SIFT2_ :footcite:p:`smith2015sift2` and were included for 
 structural connectivity matrix.
 
 .. warning::
-  ACT with FAST segmentations is not available. The full benefits of ACT
-  require very precise tissue boundaries and FAST just doesn't do this reliably
-  enough. Use the ``hsvs`` segmentation if you're going to use ACT.
-  Note that this requires ``--fs-subjects-dir``.
+  The ACT workflows use the ``hsvs`` segmentation, which requires ``--fs-subjects-dir``.
 
-  The ``*_ACT-fast`` workflows now stop with an error. In previous versions they ran
-  without creating a tissue segmentation, so their outputs
-  (``qsirecon-MRtrix3_act-FAST`` and ``qsirecon-MRtrix3_fork-SS3T_act-FAST``)
-  come from tractography and SIFT2 *without* anatomical constraints.
-  The same is true of the tractography outputs of :ref:`csdsi_3dshore`, which now uses the
-  ``hsvs`` segmentation.
+  In previous versions, the ``*_ACT-fast`` workflows and :ref:`csdsi_3dshore` ran without
+  creating a tissue segmentation, so their tractography and SIFT2 outputs
+  (including those in ``qsirecon-MRtrix3_act-FAST`` and ``qsirecon-MRtrix3_fork-SS3T_act-FAST``)
+  were computed *without* anatomical constraints.
 
 
 .. _mrtrix_dwi_outputs:
@@ -90,17 +85,6 @@ used for tractography and the T1w segmentation is used for anatomical constraint
 The T1w segmentation uses the hybrid surface volume segmentation (hsvs) :footcite:p:`smith2020hybrid` and
 requires ``--fs-subjects-dir``.
 This workflow produces :ref:`mrtrix_dwi_outputs` and :ref:`mrtrix_anatomical_outputs`.
-
-.. _mrtrix_multishell_msmt_ACT-fast:
-
-``mrtrix_multishell_msmt_ACT-fast``
-===================================
-
-**[UNAVAILABLE]** *QSIRecon* cannot create FAST-based tissue segmentations, so this workflow
-stops with an error.
-Use :ref:`mrtrix_multishell_msmt_ACT-hsvs` for anatomically constrained tractography, or
-:ref:`mrtrix_multishell_msmt_noACT` for tractography without anatomical constraints.
-
 
 .. _mrtrix_multishell_msmt_noACT:
 
@@ -150,16 +134,6 @@ used for tractography and the T1w segmentation is used for anatomical constraint
 The T1w segmentation uses the hybrid surface volume segmentation (hsvs) :footcite:p:`smith2020hybrid` and
 requires ``--fs-subjects-dir``.
 This workflow produces :ref:`mrtrix_dwi_outputs` and :ref:`mrtrix_anatomical_outputs`.
-
-.. _mrtrix_singleshell_ss3t_ACT-fast:
-
-``mrtrix_singleshell_ss3t_ACT-fast``
-====================================
-
-**[UNAVAILABLE]** *QSIRecon* cannot create FAST-based tissue segmentations, so this workflow
-stops with an error.
-Use :ref:`mrtrix_singleshell_ss3t_ACT-hsvs` for anatomically constrained tractography, or
-:ref:`mrtrix_singleshell_ss3t_noACT` for tractography without anatomical constraints.
 
 .. _mrtrix_singleshell_ss3t_noACT:
 
