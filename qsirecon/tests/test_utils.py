@@ -453,6 +453,49 @@ def test_get_iterable_dwis_and_anats_modalities(tmp_path_factory):
     assert dwis_and_anats[0][1].entities['suffix'] == 'T2w'
 
 
+def test_get_iterable_dwis_and_anats_multiple_subjects(tmp_path_factory):
+    """Each DWI is paired with an anatomical image from its own subject, or with none.
+
+    Regression test for https://github.com/PennLINC/qsirecon/issues/440.
+    """
+
+    # generate_bids_skeleton modifies the file entries, so each one must be a new dictionary.
+    def _image(suffix):
+        return {'space': 'ACPC', 'desc': 'preproc', 'suffix': suffix, 'extension': '.nii.gz'}
+
+    def _subject_level():
+        return [{'anat': [_image('T1w')]}, {'session': 'A', 'dwi': [_image('dwi')]}]
+
+    def _session_level():
+        return [{'session': 'A', 'anat': [_image('T1w')], 'dwi': [_image('dwi')]}]
+
+    skeleton = {
+        '01': _subject_level(),
+        '02': _session_level(),
+        '03': _session_level(),
+        '04': _subject_level(),
+        # No anatomical image at either level
+        '05': [{'session': 'A', 'dwi': [_image('dwi')]}],
+    }
+    bids_dir = tmp_path_factory.mktemp('test_get_iterable_dwis_and_anats_subjects') / 'bids'
+    generate_bids_skeleton(str(bids_dir), skeleton)
+    layout = BIDSLayout(bids_dir, validate=False, config=['bids', 'derivatives'])
+
+    dwis_and_anats = xbids.get_iterable_dwis_and_anats(layout=layout)
+    assert len(dwis_and_anats) == 5
+    anat_names = {
+        dwi_scan.entities['subject']: anat_scan and anat_scan.filename
+        for dwi_scan, anat_scan in dwis_and_anats
+    }
+    assert anat_names == {
+        '01': 'sub-01_space-ACPC_desc-preproc_T1w.nii.gz',
+        '02': 'sub-02_ses-A_space-ACPC_desc-preproc_T1w.nii.gz',
+        '03': 'sub-03_ses-A_space-ACPC_desc-preproc_T1w.nii.gz',
+        '04': 'sub-04_space-ACPC_desc-preproc_T1w.nii.gz',
+        '05': None,
+    }
+
+
 def test_select_preferred_anat():
     """Test _select_preferred_anat."""
     t1w = SimpleNamespace(entities={'suffix': 'T1w'})
