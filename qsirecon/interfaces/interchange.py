@@ -19,7 +19,6 @@ FS_FILES_TO_REGISTER = [
 CREATEABLE_ANATOMICAL_OUTPUTS = [
     'fs_5tt_hsvs',
     'qsiprep_5tt_hsvs',
-    'qsiprep_5tt_fast',
     'fs_to_qsiprep_transform_itk',
     'fs_to_qsiprep_transform_mrtrix',
 ]

@@ -42,10 +42,12 @@ were calculated using SIFT2_ :footcite:p:`smith2015sift2` and were included for 
 structural connectivity matrix.
 
 .. warning::
-  We don't recommend using ACT with FAST segmentations. The full benefits of ACT
-  require very precise tissue boundaries and FAST just doesn't do this reliably
-  enough. We strongly recommend the ``hsvs`` segmentation if you're going to
-  use ACT. Note that this requires ``--fs-subjects-dir``
+  The ACT workflows use the ``hsvs`` segmentation, which requires ``--fs-subjects-dir``.
+
+  In previous versions, the ``*_ACT-fast`` workflows and :ref:`csdsi_3dshore` ran without
+  creating a tissue segmentation, so their tractography and SIFT2 outputs
+  (including those in ``qsirecon-MRtrix3_act-FAST`` and ``qsirecon-MRtrix3_fork-SS3T_act-FAST``)
+  were computed *without* anatomical constraints.
 
 
 .. _mrtrix_dwi_outputs:
@@ -83,16 +85,6 @@ used for tractography and the T1w segmentation is used for anatomical constraint
 The T1w segmentation uses the hybrid surface volume segmentation (hsvs) :footcite:p:`smith2020hybrid` and
 requires ``--fs-subjects-dir``.
 This workflow produces :ref:`mrtrix_dwi_outputs` and :ref:`mrtrix_anatomical_outputs`.
-
-.. _mrtrix_multishell_msmt_ACT-fast:
-
-``mrtrix_multishell_msmt_ACT-fast``
-===================================
-
-Identical to :ref:`mrtrix_multishell_msmt_ACT-hsvs` except FSL's FAST is used for
-tissue segmentation. This workflow is not recommended.
-This workflow produces :ref:`mrtrix_dwi_outputs`.
-
 
 .. _mrtrix_multishell_msmt_noACT:
 
@@ -142,15 +134,6 @@ used for tractography and the T1w segmentation is used for anatomical constraint
 The T1w segmentation uses the hybrid surface volume segmentation (hsvs) :footcite:p:`smith2020hybrid` and
 requires ``--fs-subjects-dir``.
 This workflow produces :ref:`mrtrix_dwi_outputs` and :ref:`mrtrix_anatomical_outputs`.
-
-.. _mrtrix_singleshell_ss3t_ACT-fast:
-
-``mrtrix_singleshell_ss3t_ACT-fast``
-====================================
-
-Identical to :ref:`mrtrix_singleshell_ss3t_ACT-hsvs` except FSL's FAST is used for
-tissue segmentation. This workflow is not recommended.
-This workflow produces :ref:`mrtrix_dwi_outputs`.
 
 .. _mrtrix_singleshell_ss3t_noACT:
 
@@ -607,6 +590,9 @@ are then used for two purposes
  2. To estimate signal for a multishell (specifically HCP) sampling scheme, which is run
     through the  pipeline
 
+The tractography uses the hybrid surface volume segmentation (hsvs) :footcite:p:`smith2020hybrid`
+for anatomical constraints, which requires ``--fs-subjects-dir``.
+
 All outputs, including the imputed HCP sequence are saved in the outputs directory.
 
 Scalar Maps
@@ -718,15 +704,11 @@ the model-fitting workflows and which sampling schemes work with them.
 +------------------------------------------------+-------------+------------+-----------------+
 |:ref:`hbcd_scalar_maps`                         |     Yes     |    No      |      No         |
 +------------------------------------------------+-------------+------------+-----------------+
-|:ref:`mrtrix_multishell_msmt_ACT-fast`\*        |     Yes     |    No      |      No         |
-+------------------------------------------------+-------------+------------+-----------------+
 |:ref:`mrtrix_multishell_msmt_ACT-hsvs`          |     Yes     |    No      |      No         |
 +------------------------------------------------+-------------+------------+-----------------+
 |:ref:`mrtrix_multishell_msmt_noACT`             |     Yes     |    No      |      No         |
 +------------------------------------------------+-------------+------------+-----------------+
 |:ref:`mrtrix_multishell_msmt_pyafq_tractometry` |     Yes     |    No      |      Yes        |
-+------------------------------------------------+-------------+------------+-----------------+
-|:ref:`mrtrix_singleshell_ss3t_ACT-fast`\*       |     No      |    No      |      Yes        |
 +------------------------------------------------+-------------+------------+-----------------+
 |:ref:`mrtrix_singleshell_ss3t_ACT-hsvs`         |     No      |    No      |      Yes        |
 +------------------------------------------------+-------------+------------+-----------------+
