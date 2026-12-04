@@ -1,5 +1,6 @@
 """Test utility functions."""
 
+import json
 import os
 from types import SimpleNamespace
 
@@ -177,40 +178,235 @@ def test_get_iterable_dwis_and_anats_does_not_modify_filters(two_session_layout)
     assert bids_filters == {'dwi': {'session': 'pre'}}
 
 
-def test_parse_args_applies_dwi_bids_filter(two_session_bids_dir, tmp_path):
-    """``--bids-filter-file`` limits the DWIs in the processing list.
+@pytest.mark.parametrize(
+    ('session_id', 'bids_filters', 'expected_sessions'),
+    [
+        (None, None, ['post', 'pre']),
+        (['pre'], None, ['pre']),
+        (['pre', 'post'], None, ['post', 'pre']),
+        # Both selections apply.
+        (['pre', 'post'], {'dwi': {'session': 'pre'}}, ['pre']),
+        (['post'], {'dwi': {'session': 'pre'}}, []),
+    ],
+)
+def test_get_iterable_dwis_and_anats_session_id(
+    two_session_layout,
+    session_id,
+    bids_filters,
+    expected_sessions,
+):
+    """``session_id`` limits the DWIs even when the layout indexes other sessions."""
+    dwis_and_anats = xbids.get_iterable_dwis_and_anats(
+        layout=two_session_layout,
+        bids_filters=bids_filters,
+        session_id=session_id,
+    )
+    sessions = sorted(dwi.entities['session'] for dwi, _ in dwis_and_anats)
+    assert sessions == expected_sessions
 
-    Regression test for https://github.com/PennLINC/qsirecon/issues/119.
-    """
-    import json
 
+def test_get_iterable_dwis_and_anats_session_id_keeps_sessionless(tmp_path_factory):
+    """``session_id`` does not drop DWIs from datasets without sessions."""
+    layout = _layout_from_skeleton(
+        tmp_path_factory,
+        'multimodal_anat.yml',
+        'test_get_iterable_dwis_and_anats_sessionless',
+    )
+    expected = xbids.get_iterable_dwis_and_anats(layout=layout)
+    assert len(expected) == 1
+    assert 'session' not in expected[0][0].entities
+    assert xbids.get_iterable_dwis_and_anats(layout=layout, session_id=['pre']) == expected
+
+
+def test_get_iterable_dwis_and_anats_requires_desc_preproc(tmp_path):
+    """Only ``desc-preproc`` DWIs are reconstructed, unless a filter asks for others."""
+    bids_dir = tmp_path / 'bids'
+    dwi = {'space': 'ACPC', 'suffix': 'dwi', 'extension': '.nii.gz'}
+    skeleton = {'01': [{'dwi': [{**dwi, 'desc': 'preproc'}, {**dwi, 'desc': 'extra'}, dwi]}]}
+    generate_bids_skeleton(str(bids_dir), skeleton)
+    layout = BIDSLayout(bids_dir, validate=False, config=['bids', 'derivatives'])
+
+    dwis_and_anats = xbids.get_iterable_dwis_and_anats(layout=layout)
+    assert [dwi.entities.get('desc') for dwi, _ in dwis_and_anats] == ['preproc']
+
+    dwis_and_anats = xbids.get_iterable_dwis_and_anats(
+        layout=layout,
+        bids_filters={'dwi': {'desc': 'extra'}},
+    )
+    assert [dwi.entities.get('desc') for dwi, _ in dwis_and_anats] == ['extra']
+
+
+@pytest.fixture
+def run_parse_args(tmp_path, monkeypatch):
+    """Return a function that runs ``parse_args`` without leaking config between tests."""
     from qsirecon import config
     from qsirecon.cli.parser import parse_args
 
-    filter_file = tmp_path / 'filter.json'
-    filter_file.write_text(json.dumps({'dwi': {'session': 'pre'}}))
+    # Setting every value to itself makes monkeypatch restore it after the test.
+    for section in (config.execution, config.workflow, config.nipype, config.seeds):
+        for name, value in list(vars(section).items()):
+            if not name.startswith('__') and not isinstance(value, classmethod):
+                monkeypatch.setattr(section, name, value)
+
+    # Loading a config skips unset options, so clear what an earlier test may have set.
+    for name in (
+        '_layout',
+        'layout',
+        'bids_database_dir',
+        'bids_filters',
+        'participant_label',
+        'session_id',
+    ):
+        monkeypatch.setattr(config.execution, name, None)
+
+    monkeypatch.setattr(config.execution, 'processing_list', [])
+
     # parse_args only checks that the license file exists.
     license_file = tmp_path / 'license.txt'
     license_file.write_text('placeholder')
 
-    parse_args(
-        [
-            str(two_session_bids_dir),
-            str(tmp_path / 'out'),
-            'participant',
-            '--recon-spec',
-            'dipy_dki',
-            '-w',
-            str(tmp_path / 'work'),
-            '--bids-filter-file',
-            str(filter_file),
-            '--fs-license-file',
-            str(license_file),
-            '--notrack',
-        ]
-    )
+    def _run(bids_dir, *args, bids_filters=None):
+        if bids_filters is not None:
+            filter_file = tmp_path / 'filter.json'
+            filter_file.write_text(json.dumps(bids_filters))
+            args = (*args, '--bids-filter-file', str(filter_file))
+
+        parse_args(
+            [
+                str(bids_dir),
+                str(tmp_path / 'out'),
+                'participant',
+                '--recon-spec',
+                'dipy_dki',
+                '-w',
+                str(tmp_path / 'work'),
+                '--fs-license-file',
+                str(license_file),
+                '--notrack',
+                *args,
+            ]
+        )
+        return config
+
+    return _run
+
+
+def test_parse_args_applies_dwi_bids_filter(two_session_bids_dir, run_parse_args):
+    """``--bids-filter-file`` limits the DWIs in the processing list.
+
+    Regression test for https://github.com/PennLINC/qsirecon/issues/119.
+    """
+    config = run_parse_args(two_session_bids_dir, bids_filters={'dwi': {'session': 'pre'}})
     sessions = [dwi.entities['session'] for dwi, _ in config.execution.processing_list]
     assert sessions == ['pre']
+
+
+def test_parse_args_session_id_with_database_dir(two_session_bids_dir, run_parse_args, tmp_path):
+    """``--session-id`` is applied when the PyBIDS database indexes every session."""
+    database_dir = tmp_path / 'bids_db'
+    BIDSLayout(
+        two_session_bids_dir,
+        validate=False,
+        config=['bids', 'derivatives'],
+        database_path=database_dir,
+    )
+    config = run_parse_args(
+        two_session_bids_dir,
+        '--bids-database-dir',
+        str(database_dir),
+        '--session-id',
+        'ses-pre',
+    )
+    assert sorted(config.execution.layout.get_sessions()) == ['post', 'pre']
+    sessions = [dwi.entities['session'] for dwi, _ in config.execution.processing_list]
+    assert sessions == ['pre']
+
+
+@pytest.mark.parametrize(
+    ('run_filter', 'expected_runs'),
+    [
+        (2, [2]),
+        ('2', [2]),
+        ([1, 2], [1, 2]),
+        # null selects files without the entity.
+        ([2, None], [None, 2]),
+        ([1, '2'], [1, 2]),
+        (None, [None]),
+        ('*', [1, 2]),
+    ],
+)
+def test_parse_args_integer_bids_filter(tmp_path, run_parse_args, run_filter, expected_runs):
+    """Numbers in the filter file select runs, and survive the trip through the config file."""
+    bids_dir = tmp_path / 'bids'
+    dwi = {'space': 'ACPC', 'desc': 'preproc', 'suffix': 'dwi', 'extension': '.nii.gz'}
+    skeleton = {'01': [{'dwi': [dwi, {'run': 1, **dwi}, {'run': 2, **dwi}]}]}
+    generate_bids_skeleton(str(bids_dir), skeleton)
+
+    config = run_parse_args(bids_dir, bids_filters={'dwi': {'run': run_filter}})
+
+    def _get_runs(pairs):
+        runs = [dwi.entities.get('run') for dwi, _ in pairs]
+        return sorted(runs, key=lambda run: run or 0)
+
+    assert _get_runs(config.execution.processing_list) == expected_runs
+
+    # The workflow is built in another process, which reads the config from a file.
+    filters = config.execution.bids_filters
+    config_file = tmp_path / 'config.toml'
+    config.to_filename(config_file)
+    config.load(config_file)
+    assert config.execution.bids_filters == filters
+    assert _get_runs(config.execution.processing_list) == expected_runs
+
+
+def test_parse_args_filter_value_containing_query(two_session_bids_dir, run_parse_args):
+    """Only serialized PyBIDS queries are decoded, not any text containing "Query"."""
+    config = run_parse_args(
+        two_session_bids_dir,
+        bids_filters={'dwi': {'acquisition': 'myQuery'}},
+    )
+    assert config.execution.bids_filters == {'dwi': {'acquisition': 'myQuery'}}
+
+
+@pytest.mark.parametrize(
+    ('args', 'bids_filters', 'expected_reports'),
+    [
+        ((), None, ['sub-01_ses-post.html', 'sub-01_ses-pre.html']),
+        ((), {'dwi': {'session': 'pre'}}, ['sub-01_ses-pre.html']),
+        (
+            (),
+            {'dwi': {'subject': '01', 'suffix': 'dwi', 'space': 'T1w'}},
+            ['sub-01_ses-post.html'],
+        ),
+        (('--session-id', 'pre'), None, ['sub-01_ses-pre.html']),
+    ],
+)
+def test_generate_reports_sessions(
+    two_session_bids_dir,
+    run_parse_args,
+    monkeypatch,
+    tmp_path,
+    args,
+    bids_filters,
+    expected_reports,
+):
+    """One report is written per session that was processed, whatever the filters are."""
+    from qsirecon.reports import core
+
+    reports = []
+    monkeypatch.setattr(
+        core,
+        'run_reports',
+        lambda *args, out_filename, **kwargs: reports.append(out_filename),
+    )
+    run_parse_args(two_session_bids_dir, *args, bids_filters=bids_filters)
+    errors = core.generate_reports(
+        output_level='root',
+        output_dir=tmp_path / 'out',
+        run_uuid='test',
+    )
+    assert errors == []
+    assert reports == expected_reports
 
 
 def test_collect_anatomical_data_multimodal(tmp_path_factory):
