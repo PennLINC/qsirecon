@@ -1,6 +1,7 @@
 import logging
 import os
 import os.path as op
+from collections import Counter
 from copy import deepcopy
 from glob import glob
 from pathlib import Path
@@ -28,6 +29,7 @@ from scipy.io.matlab import loadmat, savemat
 from .. import config
 from ..utils.multiproc import QSIReconMultiProcPlugin
 from .bids import get_bids_params
+from .utils import sanitize_lut_label
 
 LOGGER = logging.getLogger('nipype.interface')
 DSI_STUDIO_VERSION = '94b9c79'
@@ -473,9 +475,9 @@ def _parse_network_file(txtfile):
         lines = f.readlines()
     network_data = {}
     for line in lines:
-        sanitized_line = line.strip().replace('(', '_').replace(')', '')
-        tokens = sanitized_line.split('\t')
-        measure_name = tokens[0]
+        tokens = line.strip().split('\t')
+        # Only the measure name is sanitized, so that region names match the atlas table
+        measure_name = tokens[0].replace('(', '_').replace(')', '')
         if measure_name == 'network_measures':
             network_data['region_ids'] = tokens[1:]
             continue
@@ -507,6 +509,48 @@ def _merge_conmats(matfile_lists, outfile):
     savemat(outfile, connectivity_values, long_field_names=True)
 
 
+def _match_regions(region_names, official_labels, source_file):
+    """Find the atlas table row of each region in a DSI Studio output file.
+
+    DSI Studio writes regions in ascending index order, whatever the order of the atlas table,
+    and leaves out regions that are not in the atlas image. Regions are therefore matched by name.
+
+    Parameters
+    ----------
+    region_names : list of str
+        Region names in the order they appear in the DSI Studio output.
+    official_labels : array_like of str (M,)
+        Region names from the atlas table.
+    source_file : str
+        Path to the DSI Studio output, for error messages.
+
+    Returns
+    -------
+    atlas_rows : ndarray of int (N,)
+        Position in ``official_labels`` of each region in ``region_names``.
+    """
+    # DSI Studio got its region names from the lookup table, where spaces are replaced
+    lut_labels = [sanitize_lut_label(label) for label in official_labels]
+    for names, source in ((lut_labels, 'the atlas labels file'), (region_names, source_file)):
+        duplicates = sorted({name for name, count in Counter(names).items() if count > 1})
+        if duplicates:
+            raise ValueError(
+                f'Region names in {source} are not unique (after replacing spaces with dashes), '
+                f'so DSI Studio results cannot be matched to the atlas: {", ".join(duplicates)}'
+            )
+
+    label_to_row = {label: row for row, label in enumerate(lut_labels)}
+    unmatched = [name for name in region_names if name not in label_to_row]
+    if unmatched:
+        raise ValueError(
+            f'Regions in {source_file} are not in the atlas labels file: {", ".join(unmatched)}. '
+            'DSI Studio makes up names for atlas image values that have no label, so check that '
+            'the atlas labels file lists every index in the atlas image.'
+        )
+
+    return np.array([label_to_row[name] for name in region_names], dtype=int)
+
+
 def _sanitized_connectivity_matrix(conmat, official_labels):
     """Load a matfile from DSI studio and re-format the connectivity matrix.
 
@@ -523,46 +567,18 @@ def _sanitized_connectivity_matrix(conmat, official_labels):
     Returns:
     --------
         connectivity_matrix : ndarray (M, M)
-            The DSI Studio data reordered to match official_labels
+            The DSI Studio data reordered to match official_labels.
+            Regions that are not in the DSI Studio data are filled with zeros.
     """
     m = loadmat(conmat)
-    connectivity = m['connectivity']
+
+    # Region names are newline-terminated and stored as the bytes of a single string
+    region_names = m['name'].tobytes().decode('UTF-8').split('\n')[:-1]
+    atlas_rows = _match_regions(region_names, official_labels, conmat)
+
     n_atlas_labels = len(official_labels)
-
-    # Column names are binary strings
-    column_names = ''.join(s.decode('UTF-8') for s in m['name'].squeeze().view('S1')).split('\n')[
-        :-1
-    ]
-
-    matfile_region_ids = np.array(column_names)
-    in_this_mask = np.isin(official_labels, matfile_region_ids)
-    truncated_labels = official_labels[in_this_mask]
-
-    if not np.all(truncated_labels == matfile_region_ids):
-        if len(official_labels) == len(matfile_region_ids):
-            LOGGER.warn(
-                'Atlas/matfile string labels mismatch but lengths match — '
-                'falling back to order-based mapping.'
-            )
-            # fallback: trust the order, ignore mask
-            new_row = np.arange(len(official_labels))
-            in_this_mask = np.ones_like(official_labels, dtype=bool)
-        else:
-            raise AssertionError('Atlas and matfile label names mismatch and lengths differ.')
-    else:
-        # Direct lookup for string IDs
-        label_to_index = {name: i for i, name in enumerate(official_labels)}
-        try:
-            new_row = np.array([label_to_index[name] for name in matfile_region_ids])
-        except KeyError as e:
-            raise KeyError(f"String region name '{e.args[0]}' not found in atlas labels")
-
     output = np.zeros((n_atlas_labels, n_atlas_labels))
-
-    for row_index, conn in zip(new_row, connectivity):
-        tmp = np.zeros(n_atlas_labels)
-        tmp[in_this_mask] = conn
-        output[row_index] = tmp
+    output[np.ix_(atlas_rows, atlas_rows)] = m['connectivity']
 
     return output
 
@@ -576,7 +592,7 @@ def _sanitized_network_measures(network_txt, official_labels, atlas_name, measur
         network_txt : str
             Path to a network text file from DSI Studio
         official_labels : ndarray (M,)
-            Array of official ROI labels (i.e., parcel names). The matrix in conmat will be
+            Array of official ROI labels (i.e., parcel names). The regional measures will be
             reordered to match the ROI labels in this array
         atlas_name : str
             Name of the atlas used
@@ -586,52 +602,24 @@ def _sanitized_network_measures(network_txt, official_labels, atlas_name, measur
     --------
         network_values : dict
             Dictionary mapping variable names (e.g., "atlas_{atlas_name}_{measure}_{metric}")
-            to arrays or scalar values reordered to match official_labels
+            to arrays or scalar values reordered to match official_labels.
+            Regions that are not in the DSI Studio data are filled with zeros.
     """
     network_values = {}
     n_atlas_labels = len(official_labels)
     network_data = _parse_network_file(network_txt)
-    # Make sure to get the full atlas
-    network_regions = network_data['region_ids']
-
-    network_region_ids = np.array(network_regions)
-    in_this_mask = np.isin(official_labels, network_region_ids)
-    truncated_labels = official_labels[in_this_mask]
-
-    if not np.all(truncated_labels == network_region_ids):
-        if len(official_labels) == len(network_region_ids):
-            LOGGER.warning(
-                'Atlas/matfile string labels mismatch but lengths match — '
-                'falling back to order-based mapping.'
-            )
-            # fallback: trust the order, ignore mask
-            truncated_labels = official_labels
-            in_this_mask = np.ones_like(official_labels, dtype=bool)
-            # Because DSI Studio will create bogus region names for ROI
-            # indices not in the TSV, replace the region ids for the output
-            # file with the official label names if and only if the number
-            # of region ids matches the number of official labels.
-            network_data['region_ids'] = official_labels
-        else:
-            raise AssertionError('Atlas and matfile label names mismatch and lengths differ.')
-    else:
-        truncated_labels = official_labels[in_this_mask]
+    atlas_rows = _match_regions(network_data['region_ids'], official_labels, network_txt)
+    # The measures below cover the full atlas, so the region names must too
+    network_data['region_ids'] = list(official_labels)
 
     for net_measure_name, net_measure_data in network_data.items():
         net_measure_name = net_measure_name.replace('-', '_')
         measure_name = measure.replace('-', '_')
         variable_name = f'atlas_{atlas_name}_{measure_name}_{net_measure_name}'
-        if type(net_measure_data) is np.ndarray:
-            if np.issubdtype(net_measure_data.dtype, np.number):
-                tmp = np.zeros(n_atlas_labels)
-                tmp[in_this_mask] = net_measure_data
-                network_values[variable_name] = tmp
-            else:
-                # Region names are not numeric
-                # Ensure cellstr output type for MATLAB compatibility
-                network_values[variable_name] = np.array(
-                    [[t] for t in net_measure_data], dtype=object
-                )
+        if isinstance(net_measure_data, np.ndarray):
+            tmp = np.zeros(n_atlas_labels)
+            tmp[atlas_rows] = net_measure_data
+            network_values[variable_name] = tmp
         else:
             network_values[variable_name] = net_measure_data
 
@@ -651,8 +639,6 @@ class DSIStudioTrackingInputSpec(DSIStudioConnectivityMatrixInputSpec):
         argstr='--output=%s',
         name_source='input_fib',
     )
-    # Unused for now, but could be used to plot reports
-    plot_reports = traits.Bool(False, usedefault=True)
 
 
 class DSIStudioTrackingOutputSpec(TraitedSpec):
@@ -799,8 +785,6 @@ class _AutoTrackInputSpec(CommandLineInputSpec):
         desc='The ratio of otsu threshold to derive default anisotropy threshold.',
     )
     num_threads = traits.Int(1, usedefault=True, argstr='--thread_count=%d', nohash=True)
-    # Unused for now, but could be used to plot reports
-    plot_reports = traits.Bool(False, usedefault=True)
     _boilerplate_traits = [
         'track_id',
         'track_voxel_ratio',

@@ -93,33 +93,39 @@ txx_file:
         param: txx
     metadata:
         Description: Tensor fit txx
+    reorient_on_resample: true
 txy_file:
     bids:
         model: tensor
         param: txy
     metadata:
         Description: Tensor fit txy
+    reorient_on_resample: true
 txz_file:
     bids:
         model: tensor
         param: txz
     metadata:
         Description: Tensor fit txz
+    reorient_on_resample: true
 tyy_file:
     bids:
         model: tensor
         param: tyy
     metadata:
         Description: Tensor fit tyy
+    reorient_on_resample: true
 tyz_file:
     bids:
         model: tensor
         param: tyz
     metadata:
         Description: Tensor fit tyz
+    reorient_on_resample: true
 tzz_file:
     bids:
         model: tensor
         param: tzz
     metadata:
         Description: Tensor fit tzz
+    reorient_on_resample: true

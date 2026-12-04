@@ -42,10 +42,12 @@ were calculated using SIFT2_ :footcite:p:`smith2015sift2` and were included for 
 structural connectivity matrix.
 
 .. warning::
-  We don't recommend using ACT with FAST segmentations. The full benefits of ACT
-  require very precise tissue boundaries and FAST just doesn't do this reliably
-  enough. We strongly recommend the ``hsvs`` segmentation if you're going to
-  use ACT. Note that this requires ``--fs-subjects-dir``
+  The ACT workflows use the ``hsvs`` segmentation, which requires ``--fs-subjects-dir``.
+
+  In previous versions, the ``*_ACT-fast`` workflows and :ref:`csdsi_3dshore` ran without
+  creating a tissue segmentation, so their tractography and SIFT2 outputs
+  (including those in ``qsirecon-MRtrix3_act-FAST`` and ``qsirecon-MRtrix3_fork-SS3T_act-FAST``)
+  were computed *without* anatomical constraints.
 
 
 .. _mrtrix_dwi_outputs:
@@ -83,16 +85,6 @@ used for tractography and the T1w segmentation is used for anatomical constraint
 The T1w segmentation uses the hybrid surface volume segmentation (hsvs) :footcite:p:`smith2020hybrid` and
 requires ``--fs-subjects-dir``.
 This workflow produces :ref:`mrtrix_dwi_outputs` and :ref:`mrtrix_anatomical_outputs`.
-
-.. _mrtrix_multishell_msmt_ACT-fast:
-
-``mrtrix_multishell_msmt_ACT-fast``
-===================================
-
-Identical to :ref:`mrtrix_multishell_msmt_ACT-hsvs` except FSL's FAST is used for
-tissue segmentation. This workflow is not recommended.
-This workflow produces :ref:`mrtrix_dwi_outputs`.
-
 
 .. _mrtrix_multishell_msmt_noACT:
 
@@ -143,15 +135,6 @@ The T1w segmentation uses the hybrid surface volume segmentation (hsvs) :footcit
 requires ``--fs-subjects-dir``.
 This workflow produces :ref:`mrtrix_dwi_outputs` and :ref:`mrtrix_anatomical_outputs`.
 
-.. _mrtrix_singleshell_ss3t_ACT-fast:
-
-``mrtrix_singleshell_ss3t_ACT-fast``
-====================================
-
-Identical to :ref:`mrtrix_singleshell_ss3t_ACT-hsvs` except FSL's FAST is used for
-tissue segmentation. This workflow is not recommended.
-This workflow produces :ref:`mrtrix_dwi_outputs`.
-
 .. _mrtrix_singleshell_ss3t_noACT:
 
 ``mrtrix_singleshell_ss3t_noACT``
@@ -174,21 +157,24 @@ This workflow uses the AFQ :footcite:p:`pyafq2` implemented in Python
 and then extract tissue properties along those pathways. See the `pyAFQ documentation <https://tractometry.org/pyAFQ/>`_ .
 
 pyAFQ (version 3 and later) requires anatomical images that are aligned with the DWI data:
-the preprocessed T1w image, its brain mask, and the CSF, GM and WM tissue probability maps
-that QSIPrep writes alongside it.
-The brain mask is used as the brain mask of the DWI data,
-and the tissue probability maps constrain tractography anatomically
-and define the white matter/gray matter interface in which tractography is seeded.
-Because these come from QSIPrep, pyAFQ's neural-network segmentation models are not needed.
+the preprocessed T1w image and its brain mask.
+The brain mask is used as the brain mask of the DWI data.
+pyAFQ also uses CSF, GM and WM tissue probability maps to constrain tractography anatomically
+and to define the white matter/gray matter interface in which tractography is seeded.
+If the preprocessed data include all three maps (``label-{CSF,GM,WM}_probseg``),
+as older versions of QSIPrep wrote them, QSIRecon passes them to pyAFQ.
+Otherwise, pyAFQ estimates them by segmenting the T1w image
+with SynthSeg2 :footcite:p:`synthseg,synthseg2`.
 Any pyAFQ parameter in the recon spec that the installed version of pyAFQ does not recognize
 is dropped with a warning in the log.
 
-pyAFQ loads its bundle templates from ``$AFQ_HOME`` (``~/AFQ_data`` by default) and downloads
-them from figshare when they are missing.
-The QSIRecon container image ships these templates, so containerized runs do not need network
+pyAFQ loads its bundle templates and the SynthSeg2 model from ``$AFQ_HOME``
+(``~/AFQ_data`` by default) and downloads them from figshare when they are missing.
+The QSIRecon container image ships these files, so containerized runs do not need network
 access for them.
 Outside the container, pyAFQ's own download can be answered by figshare with a bot-check page
-instead of the file, which later fails with an ``is not a gzip file`` error.
+instead of the file, which later fails with an ``is not a gzip file`` or
+``File is not a zip file`` error.
 In that case, delete the offending file and run ``scripts/fetch_afq_templates.py`` from the
 QSIRecon repository to populate ``$AFQ_HOME``.
 
@@ -604,6 +590,9 @@ are then used for two purposes
  2. To estimate signal for a multishell (specifically HCP) sampling scheme, which is run
     through the  pipeline
 
+The tractography uses the hybrid surface volume segmentation (hsvs) :footcite:p:`smith2020hybrid`
+for anatomical constraints, which requires ``--fs-subjects-dir``.
+
 All outputs, including the imputed HCP sequence are saved in the outputs directory.
 
 Scalar Maps
@@ -715,15 +704,11 @@ the model-fitting workflows and which sampling schemes work with them.
 +------------------------------------------------+-------------+------------+-----------------+
 |:ref:`hbcd_scalar_maps`                         |     Yes     |    No      |      No         |
 +------------------------------------------------+-------------+------------+-----------------+
-|:ref:`mrtrix_multishell_msmt_ACT-fast`\*        |     Yes     |    No      |      No         |
-+------------------------------------------------+-------------+------------+-----------------+
 |:ref:`mrtrix_multishell_msmt_ACT-hsvs`          |     Yes     |    No      |      No         |
 +------------------------------------------------+-------------+------------+-----------------+
 |:ref:`mrtrix_multishell_msmt_noACT`             |     Yes     |    No      |      No         |
 +------------------------------------------------+-------------+------------+-----------------+
 |:ref:`mrtrix_multishell_msmt_pyafq_tractometry` |     Yes     |    No      |      Yes        |
-+------------------------------------------------+-------------+------------+-----------------+
-|:ref:`mrtrix_singleshell_ss3t_ACT-fast`\*       |     No      |    No      |      Yes        |
 +------------------------------------------------+-------------+------------+-----------------+
 |:ref:`mrtrix_singleshell_ss3t_ACT-hsvs`         |     No      |    No      |      Yes        |
 +------------------------------------------------+-------------+------------+-----------------+
