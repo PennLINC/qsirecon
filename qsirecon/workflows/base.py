@@ -222,6 +222,8 @@ to workflows in *QSIRecon*'s documentation]\
             # written in the space of the DWI, so the output space only breaks ties, for
             # example between the MNIInfant and MNI152NLin2009cAsym copies of an atlas for
             # infant data normalized to both.
+            # config.execution.atlases holds --atlases tokens, whose selectors restrict
+            # the copies an atlas may be taken from; the configs are keyed by atlas name.
             atlas_configs = collect_atlases(
                 datasets=config.execution.datasets,
                 atlases=config.execution.atlases,
