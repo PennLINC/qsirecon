@@ -45,8 +45,10 @@ For example, to reconstruct only the runs from session ``pre``::
 
     {"dwi": {"session": "pre"}}
 
-``--session-id`` also selects sessions, by leaving the other sessions out of the
-PyBIDS index.
+``--session-id`` also selects sessions, whether or not ``--bids-database-dir`` is used.
+When it is combined with a ``dwi`` filter, only the runs that match the filter and belong to
+one of the ``--session-id`` sessions are reconstructed.
+Runs without a session are not affected by ``--session-id``.
 
 
 .. _anatomical_image:
