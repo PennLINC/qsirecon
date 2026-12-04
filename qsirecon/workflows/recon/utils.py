@@ -167,8 +167,18 @@ def init_gradient_select_wf(
 
 def init_scalar_output_wf(
     name='scalar_output_wf',
+    cohort=None,
 ):
-    """Write out reconstructed scalar maps."""
+    """Write out reconstructed scalar maps.
+
+    Parameters
+    ----------
+    name : :obj:`str`, optional
+        Name of the workflow.
+    cohort : :obj:`str`, optional
+        Value of the ``cohort`` entity in the names of the files written, for scalar maps
+        in a template space with cohorts, such as ``MNIInfant``.
+    """
     workflow = Workflow(name=name)
 
     inputnode = pe.Node(
@@ -205,6 +215,9 @@ def init_scalar_output_wf(
         name='ds_scalar',
         run_without_submitting=True,
     )
+    if cohort:
+        ds_scalar.inputs.cohort = cohort
+
     workflow.connect([
         (inputnode, ds_scalar, [
             ('source_file', 'source_file'),

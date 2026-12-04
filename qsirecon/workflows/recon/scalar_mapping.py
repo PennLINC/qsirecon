@@ -21,6 +21,7 @@ from ...interfaces.recon_scalars import (
 from ...interfaces.scalar_mapping import BundleMapper, TemplateMapper
 from ...interfaces.utils import SplitAtlasConfigs
 from ...utils.bids import clean_datasinks
+from ...utils.spaces import format_zooms, split_template_label
 from .utils import init_scalar_output_wf
 
 LOGGER = logging.getLogger('nipype.workflow')
@@ -179,7 +180,13 @@ def _missing_template_transforms_message(name, inputs_dict):
     :obj:`str`
         The error message.
     """
-    template = 'MNIInfant' if config.workflow.infant else 'MNI152NLin2009cAsym'
+    output_space = config.workflow.output_space()
+    template = output_space.space
+    # The spelling of the template for QSIPrep's --output-spaces, with a known cohort
+    qsiprep_space = template
+    if output_space.cohort not in (None, 'auto'):
+        qsiprep_space = f'{template}:cohort-{output_space.cohort}'
+
     message = (
         f'The "{name}" node (action: template_map) requires transforms between AC-PC and '
         f'{template} space, but none were found for '
@@ -191,22 +198,11 @@ def _missing_template_transforms_message(name, inputs_dict):
             'with --anat-modality none, so nothing can be mapped to a template.'
         )
 
-    if template == 'MNIInfant':
-        # QSIPrep names infant transforms with their cohort (from-ACPC_to-MNIInfant+2),
-        # which the default query for "MNIInfant" does not match.
-        return message + (
-            'QSIPrep names infant template transforms with their cohort, for example '
-            'from-ACPC_to-MNIInfant+2_mode-image_xfm.h5. Select them with a '
-            '--bids-filter-file containing {"acpc_to_template_xfm": {"to": "MNIInfant+2"}, '
-            '"template_to_acpc_xfm": {"from": "MNIInfant+2"}}, with the cohort of your '
-            'data, or remove the template_map node from the recon spec.'
-        )
-
     return message + (
         'QSIPrep writes these transforms only for the templates listed in its '
         '--output-spaces, and QSIPrep 26.2 lists none by default. '
-        f'Rerun QSIPrep with {template} in --output-spaces '
-        f'(for example, --output-spaces acpc:res-nativemin {template}), '
+        f'Rerun QSIPrep with {qsiprep_space} in --output-spaces '
+        f'(for example, --output-spaces acpc:res-nativemin {qsiprep_space}), '
         'or remove the template_map node from the recon spec.'
     )
 
@@ -234,9 +230,27 @@ def init_scalar_to_template_wf(
         raise ValueError(_missing_template_transforms_message(name, inputs_dict))
 
     workflow = Workflow(name=name)
+    resolution = config.workflow.output_space().resolution
+    if resolution is None:
+        grid_desc = 'at the smallest voxel dimension of the preprocessed DWI'
+    elif resolution.kind == 'label':
+        grid_desc = f"on the template's res-{resolution.label} grid"
+    else:
+        grid_desc = f'with {format_zooms(resolution.zooms)} voxels'
+
+    # The transform label carries the cohort inline (MNIInfant+2), but the file names take
+    # it as a separate entity (space-MNIInfant_cohort-2), since "+" is not valid in BIDS.
+    template, cohort = split_template_label(inputs_dict['template_output_space'])
+    template_desc = f'{template} (cohort {cohort})' if cohort else template
     workflow.__desc__ = (
-        f'Scalar NIfTI files were warped to {inputs_dict["template_output_space"]} template space.'
+        f'Scalar NIfTI files were warped to {template_desc} template space, {grid_desc}.'
     )
+    if inputs_dict.get('template_transform_path'):
+        via = ', '.join(inputs_dict['template_transform_path'][1:-1])
+        workflow.__desc__ += (
+            f' The transform from preprocessing to {via} was combined with '
+            'template-to-template transforms from TemplateFlow.'
+        )
 
     inputnode = pe.Node(
         niu.IdentityInterface(
@@ -257,9 +271,12 @@ def init_scalar_to_template_wf(
     )
 
     template_mapper = pe.Node(
-        TemplateMapper(template_space=inputs_dict['template_output_space'], **params),
+        TemplateMapper(template_space=template, **params),
         name='template_mapper',
     )
+    if cohort:
+        template_mapper.inputs.template_cohort = cohort
+
     workflow.connect([
         (inputnode, template_mapper, [
             ('collected_scalars', 'recon_scalars'),
@@ -269,7 +286,7 @@ def init_scalar_to_template_wf(
         (template_mapper, outputnode, [('template_space_scalars', 'template_scalars')]),
     ])  # fmt:skip
 
-    scalar_output_wf = init_scalar_output_wf()
+    scalar_output_wf = init_scalar_output_wf(cohort=cohort)
     workflow.connect([
         (inputnode, scalar_output_wf, [('dwi_file', 'inputnode.source_file')]),
         (template_mapper, scalar_output_wf, [
