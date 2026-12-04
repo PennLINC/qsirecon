@@ -190,7 +190,8 @@ pyAFQ loads its bundle templates and the SynthSeg2 model from ``$AFQ_HOME``
 The QSIRecon container image ships these files, so containerized runs do not need network
 access for them.
 Outside the container, pyAFQ's own download can be answered by figshare with a bot-check page
-instead of the file, which later fails with an ``is not a gzip file`` error.
+instead of the file, which later fails with an ``is not a gzip file`` or
+``File is not a zip file`` error.
 In that case, delete the offending file and run ``scripts/fetch_afq_templates.py`` from the
 QSIRecon repository to populate ``$AFQ_HOME``.
 

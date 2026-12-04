@@ -1,5 +1,8 @@
 """Tests for the pyAFQ recon workflow helpers."""
 
+import os
+import zipfile
+
 import pytest
 import yaml
 
@@ -162,3 +165,35 @@ def test_pyafq_can_run_synthseg():
     assert afb.func_dict_to_arg_dict()['TISSUE']['pve']['default'] == 'synthseg'
     # Raises an ImportError if onnxruntime is missing
     check_onnxruntime('SynthSeg2', '')
+
+
+@pytest.mark.skipif(
+    os.getenv('AFQ_HOME') != '/home/qsirecon/AFQ_data',
+    reason='The pyAFQ templates are only cached in the container image',
+)
+def test_default_bundle_templates_are_cached(monkeypatch):
+    """The image holds everything the default bundles need, so nothing is downloaded.
+
+    The integration tests do not cover this, because sloppy mode selects two bundles that do
+    not use the ORG-800 atlas.
+    """
+    import AFQ.data.fetch as afd
+    import dipy.data.fetcher as dipy_fetcher
+    from AFQ.api.bundle_dict import default_bd
+
+    def _no_download(fname, url, **kwargs):
+        raise AssertionError(f'{fname} is not cached')
+
+    monkeypatch.setattr(dipy_fetcher, '_get_file_data', _no_download)
+
+    bundles = default_bd()
+    assert 'ORG_spectral_subbundles' in bundles._dict['Left Vertical Occipital']
+
+    # trx-python needs write access to uncompressed files, which Apptainer does not give
+    _, folder = afd.fetch_org800_templates()
+    with zipfile.ZipFile(os.path.join(folder, 'ORG_atlas_tracks_reoriented.trx')) as trx:
+        assert any(info.compress_type != zipfile.ZIP_STORED for info in trx.infolist())
+
+    # Bundle recognition loads the atlas for bundles with ORG_spectral_subbundles
+    atlas = afd.read_org800_templates()
+    assert len(atlas['tracks_reoriented'].streamlines) > 0
