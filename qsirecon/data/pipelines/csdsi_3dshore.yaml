@@ -1,5 +1,5 @@
 anatomical:
-- mrtrix_5tt
+- mrtrix_5tt_hsvs
 name: convert_shore_recons
 nodes:
 -   action: 3dSHORE_reconstruction

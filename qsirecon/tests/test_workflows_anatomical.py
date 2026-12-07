@@ -204,6 +204,18 @@ def test_anat_wfs_freesurfer_only_hsvs(build_config, monkeypatch):
     assert dwi_status['has_qsiprep_anat_transforms'] is False
 
 
+@pytest.mark.parametrize('has_anat', [True, False])
+def test_highres_anat_wf_hsvs_requires_freesurfer(build_config, has_anat):
+    """Requesting a HSVS 5tt without FreeSurfer data fails with an informative error."""
+    with pytest.raises(Exception, match='FreeSurfer data is required'):
+        init_highres_recon_anatomical_wf(
+            subject_id='01',
+            session_id=None,
+            extras_to_make=['mrtrix_5tt_hsvs'],
+            status={**NO_ANAT_STATUS, 'has_qsiprep_anat': has_anat},
+        )
+
+
 def _mrtrix_grid(in_file):
     """Describe the voxel grid MRtrix sees for an image, as ``(size, transform)``.
 

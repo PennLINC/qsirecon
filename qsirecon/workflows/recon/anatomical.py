@@ -63,6 +63,7 @@ def init_highres_recon_anatomical_wf(
     1. If neither a preprocessed anatomical image nor a FreeSurfer directory is available,
        an empty workflow is returned.
        An error is raised instead if the recon spec requires a HSVS 5tt image.
+       The same error is raised if only the FreeSurfer directory is missing.
     2. Otherwise, every field collected by
        :func:`~qsirecon.utils.bids.collect_anatomical_data` is forwarded from the inputnode
        to the outputnode unchanged.
@@ -202,6 +203,12 @@ def init_highres_recon_anatomical_wf(
 
     # Do we need to calculate anything else on the fly
     if 'mrtrix_5tt_hsvs' in extras_to_make:
+        if not status['has_freesurfer']:
+            raise Exception(
+                'FreeSurfer data is required to make HSVS 5tt image, but none was found for '
+                f'{subject_id}. Use --fs-subjects-dir to provide it.'
+            )
+
         # Check for specific files needed for Hybrid Surface and Volume Segmentation (HSVS).
         missing_fs_hsvs_files = check_hsv_inputs(Path(subject_freesurfer_path))
         if missing_fs_hsvs_files:
