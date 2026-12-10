@@ -195,7 +195,7 @@ jobs:
       # is covered through the BASE_IMAGE tag, which must change with it (checked below).
       - restore_cache:
           keys:
-            - build-v8-deps-{{ checksum "Dockerfile" }}-{{ checksum "pixi.lock" }}-{{ checksum "scripts/fetch_templates.py" }}-{{ checksum "scripts/set_up_amico.py" }}-{{ checksum "scripts/fetch_afq_templates.py" }}
+            - build-v8-deps-{{ checksum "Dockerfile" }}-{{ checksum "pixi.lock" }}-{{ checksum "scripts/fetch_templates.py" }}-{{ checksum "scripts/set_up_amico.py" }}-{{ checksum "scripts/fetch_afq_templates.py" }}-{{ checksum "scripts/fetch_tractseg_weights.py" }}
       - run: *docker_auth
       - run: *setup_docker_registry
       - run:
@@ -406,7 +406,7 @@ jobs:
             - /tmp/docker
             - /tmp/images
       - save_cache:
-          key: build-v8-deps-{{ checksum "Dockerfile" }}-{{ checksum "pixi.lock" }}-{{ checksum "scripts/fetch_templates.py" }}-{{ checksum "scripts/set_up_amico.py" }}-{{ checksum "scripts/fetch_afq_templates.py" }}
+          key: build-v8-deps-{{ checksum "Dockerfile" }}-{{ checksum "pixi.lock" }}-{{ checksum "scripts/fetch_templates.py" }}-{{ checksum "scripts/set_up_amico.py" }}-{{ checksum "scripts/fetch_afq_templates.py" }}-{{ checksum "scripts/fetch_tractseg_weights.py" }}
           paths:
             - /tmp/docker
             - /tmp/images
@@ -597,6 +597,7 @@ workflows:
                 - abcd_rsi
                 - pyafq_recon_full
                 - pyafq_recon_external_trk
+                - tractseg_recon
                 - scalar_mapper
           requires: [image_prep, get_data]
           filters: *default_filters
@@ -627,6 +628,7 @@ workflows:
             - abcd_rsi
             - pyafq_recon_full
             - pyafq_recon_external_trk
+            - tractseg_recon
             - scalar_mapper
             - unit_tests
           filters: *default_filters

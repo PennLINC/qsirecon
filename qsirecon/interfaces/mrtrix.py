@@ -1206,3 +1206,39 @@ class TransformHeader(CommandLine):
     input_spec = _TransformHeaderInputSpec
     output_spec = _TransformHeaderOutputSpec
     _cmd = 'mrtransform -strides -1,-2,3'
+
+
+class _SH2PeaksInputSpec(MRTrix3BaseInputSpec):
+    in_file = File(
+        exists=True,
+        mandatory=True,
+        argstr='%s',
+        position=-2,
+        desc='image of spherical harmonic (SH) coefficients, such as a WM FOD',
+    )
+    out_file = File(
+        argstr='%s',
+        position=-1,
+        name_source='in_file',
+        name_template='%s_peaks.nii.gz',
+        keep_extension=False,
+        desc='output peaks image (4D, three values per peak)',
+    )
+    num = traits.Int(argstr='-num %d', desc='number of peaks to extract per voxel (default: 3)')
+    mask_file = File(exists=True, argstr='-mask %s', desc='only extract peaks inside this mask')
+
+
+class _SH2PeaksOutputSpec(TraitedSpec):
+    out_file = File(exists=True, desc='peaks image')
+
+
+class SH2Peaks(MRTrix3Base):
+    """Extract the largest peaks of a spherical harmonic function in each voxel.
+
+    The peak directions are written in scanner (world) coordinates,
+    whatever the voxel axes of the image are.
+    """
+
+    _cmd = 'sh2peaks'
+    input_spec = _SH2PeaksInputSpec
+    output_spec = _SH2PeaksOutputSpec
