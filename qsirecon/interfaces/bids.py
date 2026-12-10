@@ -72,6 +72,12 @@ merged_entities = {**merged_entities, **qsirecon_entities, **atlas_entities}
 merged_entities = [{'name': k, 'pattern': v} for k, v in merged_entities.items()]
 config_entities = frozenset({e['name'] for e in merged_entities})
 
+#: Entities that describe the grid of a file. An output on the grid of its source file
+#: (the preprocessed DWI) takes them from the source's name, so the outputs of one DWI
+#: preprocessed at two resolutions get different names. An output resampled onto another
+#: grid, such as a template-space scalar map, must dismiss them and set its own.
+GRID_ENTITIES = ('res',)
+
 
 def get_bids_params(fullpath):
     bids_patterns = [
@@ -106,6 +112,10 @@ class DerivativesDataSink(BaseDerivativesDataSink):
     """Store derivative files.
 
     A child class of the niworkflows DerivativesDataSink, using QSIRecon's configuration files.
+
+    Entities in :data:`GRID_ENTITIES`, such as ``res``, are copied from the name of the
+    source file like any other. A sink for an output on another grid lists them in
+    ``dismiss_entities``.
     """
 
     out_path_base = ''
@@ -283,8 +293,8 @@ def get_recon_output_name(
     dismiss_entities=None,
 ):
     source_entities = parse_file_entities(source_file)
-    if dismiss_entities:
-        source_entities = {k: v for k, v in source_entities.items() if k not in dismiss_entities}
+    dismiss_entities = dismiss_entities or []
+    source_entities = {k: v for k, v in source_entities.items() if k not in dismiss_entities}
 
     out_path = base_dir
     if qsirecon_suffix and qsirecon_suffix.lower() != 'qsirecon':

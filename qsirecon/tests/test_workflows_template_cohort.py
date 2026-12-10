@@ -1,11 +1,13 @@
-"""Template-space scalar maps in a template with cohorts are named with a cohort entity."""
+"""Template-space scalar maps in a template with cohorts are named with a cohort entity.
+
+The template_map workflow's handling of cohorts is tested with the rest of its fan-out in
+``test_workflows_scalar_mapping.py``.
+"""
 
 import nibabel as nb
 import numpy as np
 import pytest
-from nipype.interfaces.base import isdefined
 
-from qsirecon import config
 from qsirecon.interfaces.bids import DerivativesDataSink
 from qsirecon.utils.spaces import split_template_label
 
@@ -23,42 +25,6 @@ def test_split_template_label(name, expected):
     assert split_template_label(name) == expected
 
 
-def _build(monkeypatch, tmp_path, template_output_space, output_space):
-    from qsirecon.workflows.recon.scalar_mapping import init_scalar_to_template_wf
-
-    monkeypatch.setattr(config.workflow, 'output_spaces', [output_space])
-    monkeypatch.setattr(config.execution, 'output_dir', tmp_path)
-    inputs_dict = {
-        'dwi_file': DWI_NAME,
-        'has_qsiprep_anat': True,
-        'has_qsiprep_anat_transforms': True,
-        'template_output_space': template_output_space,
-    }
-    return init_scalar_to_template_wf(inputs_dict, name='template_map', qsirecon_suffix='DKI')
-
-
-def test_template_map_splits_the_cohort(monkeypatch, tmp_path):
-    """MNIInfant+1 is written as space-MNIInfant with a cohort-1 entity."""
-    wf = _build(monkeypatch, tmp_path, 'MNIInfant+1', 'MNIInfant:cohort-1')
-
-    mapper = wf.get_node('template_mapper')
-    assert mapper.inputs.template_space == 'MNIInfant'
-    assert mapper.inputs.template_cohort == '1'
-
-    ds_scalar = wf.get_node('scalar_output_wf').get_node('ds_scalar')
-    assert ds_scalar.inputs.cohort == '1'
-    assert 'MNIInfant (cohort 1) template space' in wf.__desc__
-
-
-def test_template_map_without_a_cohort(monkeypatch, tmp_path):
-    wf = _build(monkeypatch, tmp_path, 'MNI152NLin2009cAsym', 'MNI152NLin2009cAsym')
-
-    mapper = wf.get_node('template_mapper')
-    assert mapper.inputs.template_space == 'MNI152NLin2009cAsym'
-    assert not isdefined(mapper.inputs.template_cohort)
-    assert not isdefined(wf.get_node('scalar_output_wf').get_node('ds_scalar').inputs.cohort)
-
-
 def test_cohort_scalar_filename(tmp_path):
     """The space and cohort entities give a valid BIDS name for an infant template."""
     in_file = tmp_path / 'fa.nii.gz'
@@ -69,7 +35,7 @@ def test_cohort_scalar_filename(tmp_path):
 
     result = DerivativesDataSink(
         base_directory=str(tmp_path / 'out'),
-        dismiss_entities=['desc'],
+        dismiss_entities=['desc', 'res'],
         datatype='dwi',
         suffix='dwimap',
         extension='nii.gz',

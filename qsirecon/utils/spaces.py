@@ -8,9 +8,9 @@ The grammar is the one QSIPrep uses::
 
 QSIRecon writes reconstruction outputs on the grid of the preprocessed DWI it was
 given, so the DWI spaces QSIPrep accepts (``acpc``, ``anat`` and ``dwiref``) are not
-requested here. An output space is the template that the input dataset's
-anatomical-to-template transforms are selected for: atlases are warped from it, and
-scalar maps are warped into it.
+requested here. An output space is a template that scalar maps are warped into, with
+the input dataset's anatomical-to-template transforms. Several spaces, and several
+resolutions of one space, may be requested: scalar maps are written in each.
 
 ``res-`` values come in two families:
 
@@ -20,11 +20,16 @@ scalar maps are warped into it.
   fetched at that resolution and its voxel size is kept.
 
 Without a ``res-``, the template-space grid takes the smallest voxel dimension of the
-preprocessed DWI.
+preprocessed DWI, and the files are named with that size (``res-1p7mm``).
+
+When QSIPrep wrote one DWI at several resolutions, each template grid is made from one
+of them only, the one with the highest resolution (:func:`assign_template_sources`).
 
 ``cohort-auto`` selects whichever cohort the input dataset's transforms were
 estimated with, since QSIPrep is the one that chooses a cohort from the
-participant's age.
+participant's age. It is replaced with that cohort (:func:`resolve_auto_cohort`)
+before the requested spaces are compared, so ``MNIInfant:cohort-2`` and
+``MNIInfant:cohort-auto`` are one space for data normalized to cohort 2.
 
 No BIDSLayout is ever constructed here and nothing needs a BIDS tree on disk, so
 every function below is directly unit-testable.
@@ -32,7 +37,7 @@ every function below is directly unit-testable.
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 #: What --output-spaces means when it is not given.
 DEFAULT_OUTPUT_SPACES = ('MNI152NLin2009cAsym',)
@@ -93,6 +98,48 @@ class SpaceSpec:
         if self.resolution is not None and self.resolution.kind == 'label':
             return self.resolution.label
         return '1'
+
+    @property
+    def res_label(self) -> str | None:
+        """The requested resolution, as the ``res`` entity of outputs in this space.
+
+        None when the voxel size was left to follow the preprocessed DWI. Those outputs
+        are named with the voxel size of their DWI instead, which is only known per DWI
+        (:func:`assign_template_sources`).
+        """
+        if self.resolution is None:
+            return None
+
+        return self.resolution.label
+
+    @property
+    def node_label(self) -> str:
+        """This spec, spelled so that it can be part of a workflow node name."""
+        return re.sub(r'[^A-Za-z0-9]+', '_', str(self))
+
+    @classmethod
+    def from_token(cls, token: str) -> 'SpaceSpec':
+        """Rebuild a spec from the token :meth:`__str__` wrote, without validating it.
+
+        Unlike :func:`parse_space_token`, this looks nothing up in TemplateFlow, so it
+        is only for tokens that were already validated.
+        """
+        space, *rest = token.split(':')
+        cohort = None
+        resolution = None
+        for item in rest:
+            key, _, value = item.partition('-')
+            if key == 'cohort':
+                cohort = value
+            elif key == 'res':
+                mm = _MM_RE.match(value)
+                if mm:
+                    zooms = _parse_sizes(mm.group('sizes'))
+                    resolution = Resolution(kind='mm', label=value, zooms=zooms)
+                else:
+                    resolution = Resolution(kind='label', label=value)
+
+        return cls(space=space, resolution=resolution, cohort=cohort)
 
     def matches(self, name: str) -> bool:
         """Whether ``name``, a ``from-``/``to-`` label such as ``MNIInfant+2``, is this space."""
@@ -305,16 +352,51 @@ def dedupe_specs(specs) -> list[SpaceSpec]:
 
 
 def parse_output_spaces(tokens: Sequence) -> list[SpaceSpec]:
-    """Parse every token, de-duplicate, and check the whole request makes sense."""
-    specs = dedupe_specs(spec for token in tokens for spec in parse_space_token(token))
+    """Parse every token into specs and de-duplicate them, keeping the order given.
 
-    if len(specs) > 1:
+    Any number of spaces, and of resolutions per space, may be requested.
+    """
+    return dedupe_specs(spec for token in tokens for spec in parse_space_token(token))
+
+
+def resolve_auto_cohort(spec: SpaceSpec, names) -> SpaceSpec:
+    """Replace ``cohort-auto`` with the cohort the input dataset was normalized to.
+
+    Parameters
+    ----------
+    spec : :class:`SpaceSpec`
+        A requested output space. Returned unchanged unless its cohort is ``auto``.
+    names : iterable of :obj:`str`
+        The templates the input dataset has anatomical-to-template transforms for,
+        as ``to-`` labels such as ``MNIInfant+2``.
+
+    Raises
+    ------
+    OutputSpacesError
+        If the dataset has transforms to no cohort of the template, or to several.
+    """
+    if spec.cohort != 'auto':
+        return spec
+
+    names = sorted(set(names))
+    found = [name for name in names if spec.matches(name)]
+    if not found:
         raise OutputSpacesError(
-            'QSIRecon writes template-space outputs in one space at one resolution, but '
-            f'--output-spaces asked for {len(specs)}: {", ".join(str(s) for s in specs)}.'
+            f'The output space {spec} was requested, and cohort-auto takes the cohort from '
+            f'the transforms in the input dataset, but the dataset has no transform to '
+            f'{spec.space}. It has transforms to: {", ".join(names) or "none"}. '
+            'To reach another template through a chain of transforms, replace cohort-auto '
+            'with a cohort label.'
         )
 
-    return specs
+    if len(found) > 1:
+        raise OutputSpacesError(
+            f'The output space {spec} matches any cohort, and the input dataset has '
+            f'transforms to several: {", ".join(found)}. Name one cohort in --output-spaces.'
+        )
+
+    cohort = found[0].partition('+')[2]
+    return replace(spec, cohort=cohort or None)
 
 
 def zooms_label(zooms) -> str:
@@ -333,3 +415,187 @@ def format_zooms(zooms) -> str:
     if len(set(zooms)) == 1:
         return f'{float(zooms[0]):g} mm isotropic'
     return ' x '.join(f'{float(value):g}' for value in zooms) + ' mm'
+
+
+def _round_zooms(zooms) -> tuple:
+    """Round a voxel size to 0.01 mm, so that float noise in headers does not count."""
+    return tuple(round(float(value), 2) for value in zooms[:3])
+
+
+def describe_template_output(space: str, res: str | None) -> str:
+    """Name a template-space output the way its files are named: ``space-X_cohort-N_res-R``."""
+    template, cohort = split_template_label(space)
+    name = f'space-{template}'
+    if cohort:
+        name += f'_cohort-{cohort}'
+
+    if res:
+        name += f'_res-{res}'
+    return name
+
+
+def assign_template_sources(dwis) -> tuple[dict, list]:
+    """Choose which preprocessed DWI each template-space output grid is made from.
+
+    QSIPrep can write one DWI at several resolutions (``res-nativemin``, ``res-2mm``, ...),
+    and QSIRecon reconstructs each of them. Scalar maps from several of them must not be
+    resampled onto the same template grid: they would be written to the same file, and
+    they are not useful side by side. So each template grid is made from one input only:
+
+    * DWIs that differ only in their ``res`` entity form a group;
+    * within a group, the outputs of every DWI and output space are keyed by their
+      template and grid, which is the requested resolution, or the smallest voxel
+      dimension of the DWI when no resolution was requested;
+    * an output that several DWIs of a group would make is made from the one with the
+      highest resolution (the smallest voxel volume), and among equal voxel volumes,
+      from the first file name in alphabetical order;
+    * an output that two requested spaces would make from the same DWI (for example
+      ``MNI152NLin2009cAsym`` and ``MNI152NLin2009cAsym:res-2mm`` for a 2 mm DWI) is
+      made once, for the space requested first.
+
+    Outputs in a space requested without a resolution are named with the voxel size
+    they get from their DWI (``res-1p7mm``), so outputs on different grids keep
+    different names.
+
+    Parameters
+    ----------
+    dwis : :obj:`list` of :obj:`dict`
+        One entry per preprocessed DWI, in any order, with the keys
+
+        - ``path``: the DWI file;
+        - ``group``: a hashable key shared by the DWIs that differ only in ``res``;
+        - ``zooms``: the voxel size of the DWI, in mm;
+        - ``output_space_xfms``: the output spaces resolved for the DWI, as returned by
+          :func:`~qsirecon.utils.bids.resolve_output_space_transforms`.
+
+    Returns
+    -------
+    plans : :obj:`dict`
+        For each DWI path, a dictionary with
+
+        - ``output_space_xfms``: the output spaces to make from this DWI, in the order
+          requested, each with ``res`` (the ``res`` entity of its files) and,
+          for a space requested without a resolution, ``grid_zooms`` (the voxel size
+          of its grid);
+        - ``template_map_skipped``: one dictionary per output space not made from this
+          DWI, with ``output`` (the output, named as in :func:`describe_template_output`),
+          ``source`` (the file it is made from instead) and ``reason`` (why).
+    decisions : :obj:`list` of :obj:`dict`
+        One entry per output that more than one DWI or space could have made, with
+        ``output``, ``chosen`` (the file name of the DWI it is made from),
+        ``chosen_token`` (the output space it is made for), ``skipped`` (the other DWIs
+        that would have made it), ``duplicate_requests`` (other output spaces that give
+        the chosen DWI the same grid) and ``reason`` (why ``chosen`` was chosen, or None
+        when no other DWI competed). :func:`describe_template_decision` explains one.
+    """
+    import os
+
+    candidates = {}
+    for dwi in dwis:
+        zooms = _round_zooms(dwi['zooms'])
+        volume = round(zooms[0] * zooms[1] * zooms[2], 4)
+        for order, space_xfms in enumerate(dwi['output_space_xfms']):
+            spec = SpaceSpec.from_token(space_xfms['token'])
+            entry = dict(space_xfms)
+            resolution = spec.resolution
+            if resolution is None:
+                grid_zooms = (min(zooms),) * 3
+                entry['grid_zooms'] = grid_zooms
+                entry['res'] = zooms_label(grid_zooms)
+                grid = ('mm', grid_zooms)
+            elif resolution.kind == 'mm':
+                entry['res'] = resolution.label
+                grid = ('mm', _round_zooms(resolution.zooms))
+            else:
+                entry['res'] = resolution.label
+                grid = ('label', resolution.label)
+
+            key = (dwi['group'], space_xfms['space'], grid)
+            candidates.setdefault(key, []).append(
+                {
+                    'path': dwi['path'],
+                    'name': os.path.basename(dwi['path']),
+                    'volume': volume,
+                    'zooms': zooms,
+                    'order': order,
+                    'entry': entry,
+                }
+            )
+
+    plans = {dwi['path']: {'output_space_xfms': [], 'template_map_skipped': []} for dwi in dwis}
+    kept = {path: [] for path in plans}
+    decisions = []
+    for options in candidates.values():
+        ranked = sorted(options, key=lambda opt: (opt['volume'], opt['name'], opt['order']))
+        chosen = ranked[0]
+        output = describe_template_output(chosen['entry']['space'], chosen['entry']['res'])
+        kept[chosen['path']].append((chosen['order'], chosen['entry']))
+        if len(ranked) == 1:
+            continue
+
+        # Other DWIs that would make this output, best first, and other requested
+        # spaces that give the chosen DWI the same grid
+        duplicates = [opt['entry']['token'] for opt in ranked if opt['path'] == chosen['path']]
+        losers = {}
+        for other in ranked:
+            if other['path'] != chosen['path']:
+                losers.setdefault(other['path'], other)
+
+        reason = None
+        if losers:
+            runner_up = next(iter(losers.values()))
+            if runner_up['volume'] == chosen['volume']:
+                reason = (
+                    'it comes first in alphabetical order among the inputs with the '
+                    f'highest resolution ({format_zooms(chosen["zooms"])} voxels)'
+                )
+            else:
+                reason = (
+                    'it is the input with the highest resolution '
+                    f'({format_zooms(chosen["zooms"])} voxels)'
+                )
+
+        for path in losers:
+            plans[path]['template_map_skipped'].append(
+                {'output': output, 'source': chosen['name'], 'reason': reason}
+            )
+
+        others = [other['name'] for other in losers.values()]
+        duplicates = duplicates[1:]
+
+        decisions.append(
+            {
+                'output': output,
+                'chosen': chosen['name'],
+                'chosen_token': chosen['entry']['token'],
+                'skipped': others,
+                'duplicate_requests': duplicates,
+                'reason': reason,
+            }
+        )
+
+    for path, entries in kept.items():
+        entries.sort(key=lambda item: item[0])
+        plans[path]['output_space_xfms'] = [entry for _, entry in entries]
+
+    return plans, decisions
+
+
+def describe_template_decision(decision: dict) -> str:
+    """Explain which DWI a template-space output is made from, for the log and report."""
+    text = f'{decision["output"]} maps are made from {decision["chosen"]} only'
+    if decision['skipped']:
+        text += (
+            f', because {decision["reason"]}. They are not made from '
+            f'{", ".join(decision["skipped"])}, which would give the same output.'
+        )
+    else:
+        text += '.'
+
+    if decision['duplicate_requests']:
+        requests = ', '.join([decision['chosen_token'], *decision['duplicate_requests']])
+        text += (
+            f' The output spaces {requests} give that input the same grid, so the maps '
+            f'are made once, for {decision["chosen_token"]}.'
+        )
+    return text

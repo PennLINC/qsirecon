@@ -25,7 +25,7 @@ def test_template_map_without_transforms(monkeypatch):
         'dwi_file': DWI_FILE,
         'has_qsiprep_anat': True,
         'has_qsiprep_anat_transforms': False,
-        'template_output_space': None,
+        'output_space_xfms': [],
     }
 
     with pytest.raises(ValueError, match='action: template_map') as exc:
@@ -45,7 +45,7 @@ def test_template_map_without_infant_transforms(monkeypatch):
         'dwi_file': DWI_FILE,
         'has_qsiprep_anat': True,
         'has_qsiprep_anat_transforms': False,
-        'template_output_space': None,
+        'output_space_xfms': [],
     }
 
     with pytest.raises(ValueError, match='action: template_map') as exc:
@@ -57,6 +57,28 @@ def test_template_map_without_infant_transforms(monkeypatch):
     assert '--bids-filter-file' not in message
 
 
+def test_template_map_without_requested_transforms(monkeypatch):
+    """The error names every requested template once, whatever its resolutions."""
+    monkeypatch.setattr(
+        config.workflow,
+        'output_spaces',
+        ['MNIInfant:cohort-auto:res-1:res-2mm', 'MNI152NLin6Asym'],
+    )
+    inputs_dict = {
+        'dwi_file': DWI_FILE,
+        'has_qsiprep_anat': True,
+        'has_qsiprep_anat_transforms': False,
+        'output_space_xfms': [],
+    }
+
+    with pytest.raises(ValueError, match='action: template_map') as exc:
+        init_scalar_to_template_wf(inputs_dict, name='template_map')
+
+    message = str(exc.value)
+    assert 'between AC-PC and MNIInfant, MNI152NLin6Asym space' in message
+    assert 'Rerun QSIPrep with MNIInfant MNI152NLin6Asym in --output-spaces' in message
+
+
 def test_template_map_without_anatomical_data(monkeypatch):
     """Without anatomical data, the error says that nothing can be mapped to a template."""
     monkeypatch.setattr(config.workflow, 'output_spaces', None)
@@ -64,7 +86,7 @@ def test_template_map_without_anatomical_data(monkeypatch):
         'dwi_file': DWI_FILE,
         'has_qsiprep_anat': False,
         'has_qsiprep_anat_transforms': False,
-        'template_output_space': None,
+        'output_space_xfms': [],
     }
 
     with pytest.raises(ValueError, match='--anat-modality none') as exc:

@@ -9,7 +9,7 @@ import nipype.pipeline.engine as pe
 from niworkflows.engine.workflows import LiterateWorkflow as Workflow
 
 from ...interfaces import ConformDwi
-from ...interfaces.bids import DerivativesDataSink
+from ...interfaces.bids import GRID_ENTITIES, DerivativesDataSink
 from ...interfaces.gradients import GradientSelect, RemoveDuplicates
 from ...interfaces.interchange import recon_workflow_input_fields
 from ...interfaces.mrtrix import MRTrixGradientTable
@@ -167,6 +167,8 @@ def init_gradient_select_wf(
 
 def init_scalar_output_wf(
     name='scalar_output_wf',
+    on_source_grid=True,
+    res=None,
     cohort=None,
 ):
     """Write out reconstructed scalar maps.
@@ -175,10 +177,26 @@ def init_scalar_output_wf(
     ----------
     name : :obj:`str`, optional
         Name of the workflow.
+    on_source_grid : :obj:`bool`, optional
+        Whether the scalar maps are on the grid of the source file (the preprocessed
+        DWI). If so, they keep its ``res`` entity, so the maps of one DWI preprocessed at
+        two resolutions get different names. If not, as for maps resampled to a
+        template, the source's ``res`` is dropped and ``res`` gives theirs.
+    res : :obj:`str`, optional
+        Value of the ``res`` entity in the names of the files written, for scalar maps
+        on a template grid whose resolution was requested with ``--output-spaces``.
+        Only used when ``on_source_grid`` is False.
+        By default those files have no ``res`` entity.
     cohort : :obj:`str`, optional
         Value of the ``cohort`` entity in the names of the files written, for scalar maps
         in a template space with cohorts, such as ``MNIInfant``.
+        Only used when ``on_source_grid`` is False.
     """
+    if on_source_grid and (res or cohort):
+        raise ValueError(
+            'res and cohort entities can only be set for maps resampled to a template.'
+        )
+
     workflow = Workflow(name=name)
 
     inputnode = pe.Node(
@@ -206,7 +224,7 @@ def init_scalar_output_wf(
 
     ds_scalar = pe.MapNode(
         DerivativesDataSink(
-            dismiss_entities=['desc'],
+            dismiss_entities=['desc'] if on_source_grid else ['desc', *GRID_ENTITIES],
             datatype='dwi',
             suffix='dwimap',
             extension='nii.gz',
@@ -215,6 +233,9 @@ def init_scalar_output_wf(
         name='ds_scalar',
         run_without_submitting=True,
     )
+    if res:
+        ds_scalar.inputs.res = res
+
     if cohort:
         ds_scalar.inputs.cohort = cohort
 
