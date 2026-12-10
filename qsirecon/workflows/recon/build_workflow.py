@@ -78,6 +78,27 @@ def _check_tractseg_inputs(workflow_spec):
             )
 
 
+def _check_bundle_map_input(workflow, node_spec):
+    """Raise an error if a bundle_map node's input does not provide streamlines for each bundle.
+
+    Nodes are connected by matching field names, so without this check the mapper would get
+    no bundles and write empty tables.
+    """
+    input_name = node_spec.get('input', 'qsirecon')
+    provided = set()
+    if input_name != 'qsirecon':
+        provided = set(workflow.get_node(f'{input_name}.outputnode').outputs.get())
+
+    missing = sorted({'tck_files', 'bundle_names'} - provided)
+    if missing:
+        raise ValueError(
+            f'Node {node_spec["name"]} (action "bundle_map") maps scalars to the streamlines of '
+            f'each bundle, but its input, {input_name}, does not provide {" or ".join(missing)}. '
+            'Use a node that writes streamlines for each bundle, such as DSI Studio autotrack. '
+            'MPAT computes density maps instead of streamlines, so it is not supported.'
+        )
+
+
 def init_dwi_recon_workflow(
     workflow_spec,
     inputs_dict,
@@ -157,6 +178,9 @@ def init_dwi_recon_workflow(
                     f'Node {node_name} requires scalars from {scalar_source}, '
                     f'but {scalar_source} is not in the workflow'
                 )
+
+        if node_spec['action'] == 'bundle_map':
+            _check_bundle_map_input(workflow, node_spec)
 
         # If there is no input specified OR if "qsirecon", there are no upstream nodes
         if node_spec.get('input', 'qsirecon') == 'qsirecon':
@@ -351,6 +375,12 @@ def workflow_from_spec(inputs_dict, node_spec):
 
         if node_spec['action'] == 'pyafq_tractometry':
             return init_pyafq_wf(**kwargs)
+
+    elif software == 'MPAT':
+        from .mpat import init_mpat_wf
+
+        if node_spec['action'] == 'tractography':
+            return init_mpat_wf(**kwargs)
 
     elif software == 'TORTOISE':
         if node_spec['action'] == 'estimate':

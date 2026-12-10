@@ -597,6 +597,7 @@ workflows:
                 - abcd_rsi
                 - pyafq_recon_full
                 - pyafq_recon_external_trk
+                - mpat_recon
                 - tractseg_recon
                 - scalar_mapper
           requires: [image_prep, get_data]
@@ -628,6 +629,7 @@ workflows:
             - abcd_rsi
             - pyafq_recon_full
             - pyafq_recon_external_trk
+            - mpat_recon
             - tractseg_recon
             - scalar_mapper
             - unit_tests
