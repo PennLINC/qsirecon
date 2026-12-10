@@ -679,7 +679,6 @@ def init_dsi_studio_export_wf(
     inputnode = pe.Node(
         niu.IdentityInterface(fields=recon_workflow_input_fields + ['fibgz']), name='inputnode'
     )
-    plot_reports = params.pop('plot_reports', True)  # noqa: F841
     scalar_names = [
         'qa',
         'dti_fa',

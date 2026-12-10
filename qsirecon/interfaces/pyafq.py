@@ -104,19 +104,17 @@ class PyAFQRecon(SimpleInterface):
                 )
 
         # Tractography in pyAFQ is anatomically constrained, which requires CSF, GM and WM
-        # probability maps. Use the ones that come with the preprocessed data instead of
-        # letting pyAFQ segment the T1w with a neural network.
+        # probability maps. Use the ones that come with the preprocessed data, if there are any.
+        # Otherwise leave "pve" unset, so that pyAFQ segments the T1w with SynthSeg2.
         probsegs = {name: files[f'{name.lower()}_probseg'] for name in ('CSF', 'GM', 'WM')}
         if all(probsegs.values()):
             kwargs['pve'] = PVEImages(
                 **{f'{name}_probseg': ImageFile(path=path) for name, path in probsegs.items()}
             )
         elif files['tck_file'] is None:
-            raise ValueError(
-                'pyAFQ tractography requires CSF, GM and WM probability maps aligned with the '
-                'T1w image (the QSIPrep label-{CSF,GM,WM}_probseg outputs), but at least one '
-                'is missing. Provide them with the preprocessed data, or use a recon spec that '
-                'imports tractography from another node (use_external_tracking: true).'
+            LOGGER.info(
+                'CSF, GM and WM probability maps were not all provided. '
+                'pyAFQ will segment the T1w image with SynthSeg2.'
             )
 
         kwargs['brain_mask_definition'] = ImageFile(path=files['mask_file'])

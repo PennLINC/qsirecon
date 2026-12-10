@@ -98,9 +98,8 @@ def init_pyafq_wf(inputs_dict, name='afq', qsirecon_suffix='', params={}):
     """
     if not inputs_dict.get('has_qsiprep_anat', False):
         raise ValueError(
-            'pyAFQ requires an anatomical image, brain mask and tissue probability maps aligned '
-            'with the DWI data, but no high-resolution anatomical data were found in the '
-            'preprocessed inputs.'
+            'pyAFQ requires an anatomical image and brain mask aligned with the DWI data, but no '
+            'high-resolution anatomical data were found in the preprocessed inputs.'
         )
 
     workflow = pe.Workflow(name=name)
@@ -122,6 +121,18 @@ def init_pyafq_wf(inputs_dict, name='afq', qsirecon_suffix='', params={}):
 
     workflow.__desc__ += f'{kwargs!s}.'
 
+    use_external_tracking = params.get('use_external_tracking', False)
+    has_probsegs = inputs_dict.get('has_qsiprep_probsegs', False)
+    if not has_probsegs and not use_external_tracking:
+        config.loggers.workflow.info(
+            'The preprocessed data do not include CSF, GM and WM probability maps, so pyAFQ will '
+            'segment the anatomical image with SynthSeg2.'
+        )
+        workflow.__desc__ += (
+            ' Tissue probability maps for anatomically constrained tractography were estimated '
+            'from the anatomical image by PyAFQ, using SynthSeg2 [@synthseg;@synthseg2].'
+        )
+
     run_afq = pe.Node(
         PyAFQRecon(
             kwargs=kwargs,
@@ -132,7 +143,7 @@ def init_pyafq_wf(inputs_dict, name='afq', qsirecon_suffix='', params={}):
         n_procs=omp_nthreads,
     )
 
-    if params.get('use_external_tracking', False):
+    if use_external_tracking:
         workflow.connect([(inputnode, run_afq, [('tck_file', 'tck_file')])])
 
     workflow.connect([
@@ -144,12 +155,18 @@ def init_pyafq_wf(inputs_dict, name='afq', qsirecon_suffix='', params={}):
             # These specs run in T1w space, so the QSIPrep anatomical outputs qualify.
             ('acpc_preproc', 't1_file'),
             ('acpc_brain_mask', 'mask_file'),
-            ('acpc_csf_probseg', 'csf_probseg'),
-            ('acpc_gm_probseg', 'gm_probseg'),
-            ('acpc_wm_probseg', 'wm_probseg'),
         ]),
         (run_afq, outputnode, [('afq_dir', 'afq_dir')]),
     ])  # fmt:skip
+
+    if has_probsegs:
+        workflow.connect([
+            (inputnode, run_afq, [
+                ('acpc_csf_probseg', 'csf_probseg'),
+                ('acpc_gm_probseg', 'gm_probseg'),
+                ('acpc_wm_probseg', 'wm_probseg'),
+            ]),
+        ])  # fmt:skip
 
     if qsirecon_suffix:
         # Save the output in the outputs directory

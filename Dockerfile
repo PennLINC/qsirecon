@@ -62,7 +62,8 @@ COPY scripts/set_up_amico.py set_up_amico.py
 RUN mkdir -p ${QSIRECON_AMICO_HOME} && \
     DIPY_HOME=${QSIRECON_AMICO_HOME} /app/.pixi/envs/qsirecon/bin/python set_up_amico.py
 
-# pyAFQ bundle templates, so neither CI nor users download them from figshare at run time.
+# pyAFQ bundle templates and SynthSeg2 model, so neither CI nor users download them from
+# figshare at run time.
 FROM base AS afq_cache
 COPY --link --from=build /app/.pixi/envs/qsirecon /app/.pixi/envs/qsirecon
 COPY scripts/fetch_afq_templates.py fetch_afq_templates.py
