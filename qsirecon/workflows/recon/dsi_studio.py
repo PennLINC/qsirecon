@@ -121,7 +121,7 @@ distance of {romdd} in DSI Studio (version {DSI_STUDIO_VERSION}). """
         connect_anat_underlay(workflow, inputnode, plot_peaks, inputs_dict)
 
         # Plot targeted regions
-        if inputs_dict['has_qsiprep_anat_transforms']:
+        if inputs_dict.get('has_odf_rois'):
             ds_report_odfs = pe.Node(
                 DerivativesDataSink(
                     desc='GQIODF',
@@ -679,7 +679,6 @@ def init_dsi_studio_export_wf(
     inputnode = pe.Node(
         niu.IdentityInterface(fields=recon_workflow_input_fields + ['fibgz']), name='inputnode'
     )
-    plot_reports = params.pop('plot_reports', True)  # noqa: F841
     scalar_names = [
         'qa',
         'dti_fa',

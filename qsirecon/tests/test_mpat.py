@@ -9,6 +9,9 @@ from qsirecon import config
 from qsirecon.data import load as load_data
 from qsirecon.workflows.recon.mpat import _mpat_memory_budget, init_mpat_wf
 
+# Preprocessed data with an anatomical image, a brain mask and tissue probability maps
+ANAT_STATUS = {'has_qsiprep_anat': True, 'has_qsiprep_probsegs': True}
+
 
 def _builtin_spec():
     return yaml.safe_load(load_data.readable('pipelines/mpat_tractography.yaml').read_text())
@@ -55,6 +58,16 @@ def test_init_mpat_wf_requires_anatomical_data():
         init_mpat_wf({'has_qsiprep_anat': False}, name='mpat', params={})
 
 
+def test_init_mpat_wf_requires_probsegs():
+    """Without QSIPrep's tissue probability maps, MPAT fails at construction, not at run time."""
+    with pytest.raises(ValueError, match='requires CSF, GM and WM probability maps'):
+        init_mpat_wf(
+            {'has_qsiprep_anat': True, 'has_qsiprep_probsegs': False},
+            name='mpat',
+            params={},
+        )
+
+
 @pytest.mark.parametrize(
     ('params', 'match'),
     [
@@ -65,7 +78,7 @@ def test_init_mpat_wf_requires_anatomical_data():
 def test_init_mpat_wf_rejects_unknown_parameters(params, match, nipype_config):
     """Parameters MPAT would not use are errors, not silently ignored."""
     with pytest.raises(ValueError, match=match):
-        init_mpat_wf({'has_qsiprep_anat': True}, name='mpat', params=params)
+        init_mpat_wf(ANAT_STATUS, name='mpat', params=params)
 
 
 def test_builtin_spec_builds(nipype_config, workflow_warnings):
@@ -76,7 +89,7 @@ def test_builtin_spec_builds(nipype_config, workflow_warnings):
     assert (node['software'], node['action']) == ('MPAT', 'tractography')
 
     wf = init_mpat_wf(
-        {'has_qsiprep_anat': True},
+        ANAT_STATUS,
         name=node['name'],
         qsirecon_suffix=node['qsirecon_suffix'],
         params=deepcopy(node['parameters']),
@@ -113,7 +126,7 @@ def test_builtin_spec_uses_mem(nipype_config):
     """An "auto" memory budget in the spec follows --mem when it is given."""
     nipype_config.memory_gb = 40
     (node,) = _builtin_spec()['nodes']
-    wf = init_mpat_wf({'has_qsiprep_anat': True}, name='mpat', params=node['parameters'])
+    wf = init_mpat_wf(ANAT_STATUS, name='mpat', params=node['parameters'])
     node = wf.get_node('run_mpat')
     assert node.inputs.max_mem == '30.00GB'
     assert node.mem_gb == 40
@@ -130,7 +143,7 @@ def test_sloppy_spec(nipype_config):
     assert node['parameters']['pyafq']['mapping_definition'] == 'AffMap()'
 
     wf = init_mpat_wf(
-        {'has_qsiprep_anat': True},
+        ANAT_STATUS,
         name='mpat',
         qsirecon_suffix='MPAT',
         params=node['parameters'],
@@ -230,7 +243,7 @@ def test_build_workflow_dispatches_to_mpat(nipype_config):
     from qsirecon.workflows.recon.build_workflow import workflow_from_spec
 
     (node,) = _builtin_spec()['nodes']
-    wf = workflow_from_spec({'has_qsiprep_anat': True}, node)
+    wf = workflow_from_spec(ANAT_STATUS, node)
     assert wf.name == 'mpat_tractography'
     assert 'run_mpat' in wf.list_node_names()
 
@@ -247,7 +260,7 @@ def test_bundle_map_needs_streamlines(nipype_config, bundle_input):
 
     spec['nodes'].append(bundle_map)
     with pytest.raises(ValueError, match='does not provide bundle_names or tck_files'):
-        init_dwi_recon_workflow(spec, {'has_qsiprep_anat': True})
+        init_dwi_recon_workflow(spec, ANAT_STATUS)
 
 
 def test_bundle_map_accepts_streamlines():

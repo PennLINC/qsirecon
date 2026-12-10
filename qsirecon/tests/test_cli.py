@@ -60,46 +60,6 @@ def test_mrtrix_singleshell_ss3t_fod_autotrack(data_dir, output_dir, working_dir
 
 
 @pytest.mark.integration
-@pytest.mark.mrtrix_singleshell_ss3t_act
-def test_mrtrix_singleshell_ss3t_act(data_dir, output_dir, working_dir):
-    """Run reconstruction workflow tests.
-
-    Was in 3TissueReconTests.sh. I split it between this and the multi-shell test.
-
-    All supported reconstruction workflows get tested
-
-    This tests the following features:
-    - Blip-up + Blip-down DWI series for TOPUP/Eddy
-    - Eddy is run on a CPU
-    - Denoising is skipped
-    - A follow-up reconstruction using the dsi_studio_gqi workflow
-
-    Inputs
-    ------
-    - qsirecon single shell results (data/DSDTI_fmap)
-    """
-    TEST_NAME = 'mrtrix_singleshell_ss3t_act'
-
-    dataset_dir = download_test_data('singleshell_output', data_dir)
-    dataset_dir = os.path.join(dataset_dir, 'qsiprep')
-    out_dir = os.path.join(output_dir, TEST_NAME)
-    work_dir = os.path.join(working_dir, TEST_NAME)
-
-    parameters = [
-        dataset_dir,
-        out_dir,
-        'participant',
-        f'-w={work_dir}',
-        '--sloppy',
-        '--recon-spec=mrtrix_singleshell_ss3t_ACT-fast',
-        '--atlases',
-        'Gordon333Ext',
-    ]
-
-    _run_and_generate(TEST_NAME, parameters, test_main=False)
-
-
-@pytest.mark.integration
 @pytest.mark.mrtrix_multishell_msmt_hsvs
 def test_mrtrix_multishell_msmt_hsvs(data_dir, output_dir, working_dir):
     """Run reconstruction workflow tests.
@@ -554,7 +514,8 @@ def test_dipy_mapmri(data_dir, output_dir, working_dir):
         f'-w={work_dir}',
         '--sloppy',
         '--recon-spec=dipy_mapmri',
-        '--output-resolution=5',
+        '--output-spaces',
+        'MNI152NLin2009cAsym:res-5mm',
     ]
 
     _run_and_generate(TEST_NAME, parameters, test_main=False)
@@ -662,7 +623,8 @@ def test_scalar_mapper(data_dir, output_dir, working_dir):
         f'-w={work_dir}',
         '--sloppy',
         '--recon-spec=test_scalar_maps',
-        '--output-resolution=3.5',
+        '--output-spaces',
+        'MNI152NLin2009cAsym:res-3p5mm',
         '--nthreads=1',
         '--atlases',
         '4S156Parcels',
@@ -805,7 +767,7 @@ def test_mrtrix3_recon(data_dir, output_dir, working_dir):
         'participant',
         f'-w={work_dir}',
         '--sloppy',
-        '--recon-spec=mrtrix_multishell_msmt_ACT-fast',
+        '--recon-spec=mrtrix_multishell_msmt_noACT',
         '--atlases',
         '4S156Parcels',
     ]
@@ -913,6 +875,75 @@ def test_mrtrix3_recon_with_response_functions(data_dir, output_dir, working_dir
         'Gordon333Ext',
     ]
     _run_and_generate(f'{TEST_NAME}_apply', parameters, test_main=False)
+
+
+@pytest.fixture
+def atlas_cli(tmp_path, monkeypatch):
+    """Parse a minimal command line plus extra arguments, without TemplateFlow or the network."""
+    from qsirecon.cli import parser as cli_parser
+    from qsirecon.cli import version as _version
+    from qsirecon.utils import spaces
+
+    cohorts = {'MNI152NLin2009cAsym': [], 'MNIInfant': ['1', '2']}
+    monkeypatch.setattr(_version, 'check_latest', lambda *args, **kwargs: None)
+    monkeypatch.setattr(_version, 'is_flagged', lambda *args, **kwargs: (False, None))
+    monkeypatch.setattr(spaces, '_templates', lambda: list(cohorts))
+    monkeypatch.setattr(spaces, '_cohorts', lambda template: cohorts[template])
+    input_dir = tmp_path / 'qsiprep'
+    input_dir.mkdir()
+    base = [str(input_dir), str(tmp_path / 'out'), 'participant', '--recon-spec', 'dipy_dki']
+
+    def _parse(*extra):
+        return cli_parser._build_parser().parse_args([*base, *extra])
+
+    return _parse
+
+
+def test_cli_atlases(atlas_cli):
+    """--atlases is stored as canonical tokens, with or without selectors."""
+    assert atlas_cli().atlases is None
+    assert atlas_cli('--atlases', 'AAL116', '4S156Parcels').atlases == ['AAL116', '4S156Parcels']
+
+    opts = atlas_cli(
+        '--atlases',
+        '4S156Parcels:res-01:tpl-MNI152NLin2009cAsym',
+        'Mine:tpl-MNIInfant:cohort-2',
+        'AAL116',
+        'AAL116',
+    )
+    assert opts.atlases == [
+        '4S156Parcels:tpl-MNI152NLin2009cAsym:res-01',
+        'Mine:tpl-MNIInfant:cohort-2',
+        'AAL116',
+    ]
+    # The built-in dataset lookup still sees the atlas name at the start of the token
+    assert opts.atlases[0].startswith('4S')
+
+    # The option adds up when it is given more than once
+    opts = atlas_cli('--atlases', 'AAL116', '--atlases', '4S156Parcels:res-01', 'AAL116')
+    assert opts.atlases == ['AAL116', '4S156Parcels:res-01']
+
+    with pytest.raises(SystemExit):
+        atlas_cli('--atlases', 'AAL116', '--atlases', 'AAL116:res-01')
+
+
+@pytest.mark.parametrize(
+    ('atlases', 'message'),
+    [
+        (['AAL116:MNI152NLin2009cAsym'], 'is not a key-value specification'),
+        (['AAL116:space-MNI152NLin2009cAsym'], 'QSIRecon accepts: tpl, cohort, res, desc, seg'),
+        (['AAL116:res-2mm'], 'res- only selects the atlas file'),
+        (['AAL116:tpl-MNIInfant'], 'it needs a cohort'),
+        (['AAL116:cohort-2'], 'names a cohort without a template'),
+        (['AAL116', 'AAL116:res-01'], 'The atlas AAL116 was requested more than once'),
+    ],
+)
+def test_cli_atlases_errors(atlas_cli, capsys, atlases, message):
+    """Malformed selectors and repeated atlases stop the parser with a helpful message."""
+    with pytest.raises(SystemExit):
+        atlas_cli('--atlases', *atlases)
+
+    assert message in capsys.readouterr().err
 
 
 def _run_and_generate(test_name, parameters, test_main=False):

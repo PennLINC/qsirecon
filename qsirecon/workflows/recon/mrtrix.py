@@ -389,7 +389,7 @@ MRtrix3Tissue (https://3Tissue.github.io), a fork of MRtrix3 (@mrtrix3)."""
         connect_anat_underlay(workflow, inputnode, plot_peaks, inputs_dict)
 
         # Plot targeted regions
-        if inputs_dict['has_qsiprep_anat_transforms']:
+        if inputs_dict.get('has_odf_rois'):
             ds_report_odfs = pe.Node(
                 DerivativesDataSink(
                     desc='wmFOD',
@@ -670,18 +670,33 @@ def init_mrtrix_tractography_wf(
         (tracking, outputnode, [('out_file', 'tck_file')]),
     ])  # fmt:skip
 
-    # Which 5tt image should be used?
-    method_5tt = params.get('method_5tt', 'hsvs')
-    if method_5tt == 'fast':
-        method_5tt = 'hsvs'
-
     if use_5tt:
-        workflow.__desc__ += ' 5TT image was used for tractography.'
+        # The act_file inputs are optional, so without these checks a missing 5tt image would
+        # silently result in tractography without anatomical constraints.
+        method_5tt = params.get('method_5tt', 'hsvs')
+        if method_5tt == 'fast':
+            raise ValueError(
+                f'Node "{name}" requests anatomically constrained tractography (ACT) with a '
+                'FAST-based 5tt image (method_5tt: fast), which QSIRecon cannot create. '
+                'Use an ACT-hsvs recon spec (requires --fs-subjects-dir) for ACT, or a noACT '
+                'recon spec for tractography without anatomical constraints. '
+                'In a custom recon spec, set "method_5tt: hsvs" and list "mrtrix_5tt_hsvs" in the '
+                '"anatomical" section.'
+            )
 
-        if method_5tt == 'hsvs':
-            connect_5tt = 'qsiprep_5tt_hsvs'
-        else:
-            raise Exception(f'Unrecognized 5tt method: {method_5tt}')
+        if method_5tt != 'hsvs':
+            raise ValueError(f'Unrecognized 5tt method: {method_5tt}')
+
+        if not inputs_dict.get('has_qsiprep_5tt_hsvs', False):
+            raise ValueError(
+                f'Node "{name}" requests anatomically constrained tractography (use_5tt: true), '
+                'but no HSVS 5tt image will be available. '
+                'Add "mrtrix_5tt_hsvs" to the "anatomical" section of the recon spec and provide '
+                'FreeSurfer data with --fs-subjects-dir, or set "use_5tt: false".'
+            )
+
+        connect_5tt = 'qsiprep_5tt_hsvs'
+        workflow.__desc__ += ' 5TT image was used for tractography.'
         workflow.connect(inputnode, connect_5tt, tracking, 'act_file')
 
     if use_sift2:

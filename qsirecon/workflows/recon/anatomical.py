@@ -6,13 +6,12 @@ from pathlib import Path
 import nipype.interfaces.io as nio
 from nipype.interfaces import afni, ants, mrtrix3
 from nipype.interfaces import utility as niu
-from nipype.interfaces.base import traits
 from nipype.pipeline import engine as pe
 from niworkflows.engine.workflows import LiterateWorkflow as Workflow
 
 from ... import config
 from ...data import load as load_data
-from ...interfaces.anatomical import GetTemplate, VoxelSizeChooser
+from ...interfaces.anatomical import VoxelSizeChooser
 from ...interfaces.ants import ConvertTransformFile
 from ...interfaces.bids import DerivativesDataSink
 from ...interfaces.freesurfer import find_fs_path
@@ -64,6 +63,7 @@ def init_highres_recon_anatomical_wf(
     1. If neither a preprocessed anatomical image nor a FreeSurfer directory is available,
        an empty workflow is returned.
        An error is raised instead if the recon spec requires a HSVS 5tt image.
+       The same error is raised if only the FreeSurfer directory is missing.
     2. Otherwise, every field collected by
        :func:`~qsirecon.utils.bids.collect_anatomical_data` is forwarded from the inputnode
        to the outputnode unchanged.
@@ -94,8 +94,7 @@ def init_highres_recon_anatomical_wf(
     Inputs
     ------
     acpc_preproc, acpc_brain_mask, acpc_seg, acpc_aseg, acpc_aparc, acpc_csf_probseg, \
-    acpc_gm_probseg, acpc_wm_probseg, orig_to_acpc_xfm, acpc_to_template_xfm, \
-    template_to_acpc_xfm
+    acpc_gm_probseg, acpc_wm_probseg, orig_to_acpc_xfm
         The files collected by :func:`~qsirecon.utils.bids.collect_anatomical_data`,
         each of which may be ``None``.
         ``acpc_preproc`` is the preprocessed anatomical image, which may be a T1w or a T2w.
@@ -103,8 +102,7 @@ def init_highres_recon_anatomical_wf(
     Outputs
     -------
     acpc_preproc, acpc_brain_mask, acpc_seg, acpc_aseg, acpc_aparc, acpc_csf_probseg, \
-    acpc_gm_probseg, acpc_wm_probseg, orig_to_acpc_xfm, acpc_to_template_xfm, \
-    template_to_acpc_xfm
+    acpc_gm_probseg, acpc_wm_probseg, orig_to_acpc_xfm
         The inputs, forwarded unchanged.
     brain, aseg
         FreeSurfer's ``brain.mgz`` and ``aseg.mgz``.
@@ -203,6 +201,12 @@ def init_highres_recon_anatomical_wf(
 
     # Do we need to calculate anything else on the fly
     if 'mrtrix_5tt_hsvs' in extras_to_make:
+        if not status['has_freesurfer']:
+            raise Exception(
+                'FreeSurfer data is required to make HSVS 5tt image, but none was found for '
+                f'{subject_id}. Use --fs-subjects-dir to provide it.'
+            )
+
         # Check for specific files needed for Hybrid Surface and Volume Segmentation (HSVS).
         missing_fs_hsvs_files = check_hsv_inputs(Path(subject_freesurfer_path))
         if missing_fs_hsvs_files:
@@ -448,7 +452,9 @@ def init_dwi_recon_anatomical_workflow(
     has_freesurfer,
     extras_to_make,
     name,
-    template_output_space,
+    output_space_xfms=None,
+    odf_rois_to_acpc_xfm=None,
+    has_qsiprep_probsegs=False,
     prefer_dwi_mask=False,
 ):
     """Build the DWI-specific anatomical data for one preprocessed DWI series.
@@ -460,11 +466,7 @@ def init_dwi_recon_anatomical_workflow(
 
     The workflow does the following:
 
-    1. If a template space is known (``template_output_space``), builds
-       ``resampling_template``: a non-oblique grid at the requested output resolution that
-       covers the brain in template space (see :func:`init_output_grid_wf`).
-       Without a template space, ``resampling_template`` is left undefined.
-    2. Chooses a brain mask (``dwi_mask``):
+    1. Chooses a brain mask (``dwi_mask``):
 
        - If neither a preprocessed anatomical image nor a FreeSurfer directory is
          available, or ``prefer_dwi_mask`` is ``True``, the mask is estimated from the
@@ -476,13 +478,18 @@ def init_dwi_recon_anatomical_workflow(
          ``acpc_preproc`` and ``acpc_brain_mask``.
        - Otherwise, the preprocessed brain mask is resampled onto the DWI grid.
 
-    3. If a HSVS 5tt image exists in FreeSurfer native space but was not aligned to a
+    2. If a HSVS 5tt image exists in FreeSurfer native space but was not aligned to a
        preprocessed anatomical image upstream (the FreeSurfer-only case), its header is
-       adjusted with the FreeSurfer-to-DWI transform from step 2 and the result is written
+       adjusted with the FreeSurfer-to-DWI transform from step 1 and the result is written
        as a derivative of the DWI.
-    4. If transforms between AC-PC and template space are available, the ROIs used for
+    3. If transforms between AC-PC and template space are available, the ROIs used for
        ODF plots in the reports and any requested atlases are warped from template space
        onto the DWI grid (see :func:`init_warp_atlases_wf`).
+
+    Nothing is built here for the output spaces requested with ``--output-spaces``.
+    Their transforms (``output_space_xfms``) are passed on in the returned status, and
+    :func:`~qsirecon.workflows.recon.scalar_mapping.init_scalar_to_template_wf` builds a
+    grid for each of them.
 
     Parameters
     ----------
@@ -508,9 +515,16 @@ def init_dwi_recon_anatomical_workflow(
         The ``anatomical`` entries of the recon spec.
     name : :obj:`str`
         Name of the workflow.
-    template_output_space : :obj:`str` or None
-        Name of the template that the transforms map to
-        (for example ``'MNI152NLin2009cAsym'``), or ``None`` if there are no transforms.
+    output_space_xfms : :obj:`list` of :obj:`dict`, optional
+        The transforms to each requested output space, from
+        :func:`~qsirecon.utils.bids.resolve_output_space_transforms`.
+        Empty or ``None`` if there are no transforms.
+    odf_rois_to_acpc_xfm : :obj:`list` of :obj:`str`, optional
+        The transforms that bring the ODF report ROIs into the anatomical space, in the
+        order ANTs takes them.
+    has_qsiprep_probsegs : :obj:`bool`, optional
+        Whether CSF, GM, and WM probability maps are available.
+        Only passed through to the returned status.
     prefer_dwi_mask : :obj:`bool`, optional
         Estimate the brain mask from the DWI even when an anatomical mask is available.
 
@@ -521,7 +535,7 @@ def init_dwi_recon_anatomical_workflow(
         These, and the other fields of
         :class:`~qsirecon.interfaces.ingress.QSIPrepDWIIngress`, are forwarded to the
         outputnode.
-    acpc_preproc, acpc_brain_mask, template_to_acpc_xfm, fs_5tt_hsvs, brain, aseg
+    acpc_preproc, acpc_brain_mask, fs_5tt_hsvs, brain, aseg
         Outputs of :func:`init_highres_recon_anatomical_wf` that are used here.
         ``brain`` and ``aseg`` are only read in the FreeSurfer-only case, where they are
         in FreeSurfer's native space.
@@ -531,8 +545,6 @@ def init_dwi_recon_anatomical_workflow(
     -------
     dwi_mask
         Brain mask on the DWI grid.
-    resampling_template
-        Reference grid for outputs in template space.
     odf_rois
         Crossing-fiber ROIs for ODF plots, on the DWI grid.
         Only set when transforms are available.
@@ -554,9 +566,12 @@ def init_dwi_recon_anatomical_workflow(
     status : :obj:`dict`
         The availability flags after this workflow has run, with the keys
         ``has_qsiprep_5tt_hsvs``, ``has_freesurfer_5tt_hsvs``, ``has_qsiprep_anat``,
-        ``has_qsiprep_anat_transforms``, and ``template_output_space``.
+        ``has_qsiprep_anat_transforms``, ``has_qsiprep_probsegs``,
+        ``output_space_xfms``, and ``has_odf_rois``.
         ``has_qsiprep_anat`` becomes ``True`` when FreeSurfer files were substituted for
         the preprocessed anatomical image.
+        ``has_odf_rois`` says whether the ROIs that the ODF figures are centered on could
+        be brought into the space of the DWI.
         These keys are merged into the ``inputs_dict`` that reconstruction nodes receive.
     """
     workflow = Workflow(name=name)
@@ -589,7 +604,7 @@ def init_dwi_recon_anatomical_workflow(
         connect_from_buffernode.update(fields)
 
     # These are always created here
-    _exchange_fields(['dwi_mask', 'atlas_configs', 'odf_rois', 'resampling_template'])
+    _exchange_fields(['dwi_mask', 'atlas_configs', 'odf_rois'])
 
     outputnode = pe.Node(
         niu.IdentityInterface(fields=recon_workflow_input_fields),
@@ -604,44 +619,12 @@ def init_dwi_recon_anatomical_workflow(
             'has_freesurfer_5tt_hsvs': has_freesurfer_5tt_hsvs,
             'has_qsiprep_anat': has_qsiprep_anat,
             'has_qsiprep_anat_transforms': has_qsiprep_anat_transforms,
-            'template_output_space': template_output_space,
+            'has_qsiprep_probsegs': has_qsiprep_probsegs,
+            # Build-time values for the nodes that write template-space outputs
+            'output_space_xfms': list(output_space_xfms or []),
+            # The ROIs that the ODF figures are centered on could be brought into DWI space
+            'has_odf_rois': bool(has_qsiprep_anat_transforms and odf_rois_to_acpc_xfm),
         }
-
-    # The template-space resampling grid needs a known template, which comes from the
-    # ACPC-to-template transforms. Without them (e.g., --anat-modality none), nothing can be
-    # mapped to template space, so resampling_template is left undefined.
-    if template_output_space is None:
-        config.loggers.workflow.info(
-            'No template space is known for this DWI, so no template-space resampling grid '
-            'will be created.'
-        )
-    else:
-        get_template = pe.Node(
-            GetTemplate(
-                template_name=template_output_space,
-            ),
-            name='get_template',
-        )
-        mask_template = pe.Node(
-            afni.Calc(expr='a*b', outputtype='NIFTI_GZ'),
-            name='mask_template',
-        )
-        reorient_to_lps = pe.Node(
-            afni.Resample(orientation='RAI', outputtype='NIFTI_GZ'),
-            name='reorient_to_lps',
-        )
-
-        reference_grid_wf = init_output_grid_wf()
-        workflow.connect([
-            (get_template, mask_template, [
-                ('template_file', 'in_file_a'),
-                ('mask_file', 'in_file_b'),
-            ]),
-            (mask_template, reorient_to_lps, [('out_file', 'in_file')]),
-            (inputnode, reference_grid_wf, [('dwi_ref', 'inputnode.input_image')]),
-            (reorient_to_lps, reference_grid_wf, [('out_file', 'inputnode.template_image')]),
-            (reference_grid_wf, buffernode, [('outputnode.grid_image', 'resampling_template')]),
-        ])  # fmt:skip
 
     # Set when FreeSurfer is registered to the DWI below (the FreeSurfer-only case).
     register_fs_to_qsiprep_wf = None
@@ -830,30 +813,31 @@ def init_dwi_recon_anatomical_workflow(
             (ds_resampled_mask, buffernode, [('out_file', 'dwi_mask')]),
         ])  # fmt:skip
 
-    if has_qsiprep_anat_transforms:
+    # The ROIs are drawn in MNI152NLin2009cAsym, which may not be the output space, so they
+    # have their own transforms. Without them, odf_rois stays undefined and the ODF
+    # figures are not made.
+    if has_qsiprep_anat_transforms and odf_rois_to_acpc_xfm:
         config.loggers.workflow.info('Transforming ODF ROIs into DWI space for visual report.')
         # Resample ROI targets to DWI resolution for ODF plotting
-        crossing_rois_file = load_data('crossing_rois.nii.gz')
+        crossing_rois_file = load_data(
+            'tpl-MNI152NLin2009cAsym_atlas-crossingfibers_res-01_dseg.nii.gz',
+        )
         odf_rois = pe.Node(
             ants.ApplyTransforms(interpolation='MultiLabel', dimension=3), name='odf_rois'
         )
         odf_rois.inputs.input_image = crossing_rois_file
+        odf_rois.inputs.transforms = odf_rois_to_acpc_xfm
         workflow.connect([
-            (_get_source_node('template_to_acpc_xfm'), odf_rois, [
-                ('template_to_acpc_xfm', 'transforms'),
-            ]),
             (inputnode, odf_rois, [('dwi_file', 'reference_image')]),
             (odf_rois, buffernode, [('output_image', 'odf_rois')]),
         ])  # fmt:skip
 
+    if has_qsiprep_anat_transforms:
         # Similarly, if we need atlases, transform them into DWI space
         if atlas_configs:
             warp_atlases_wf = init_warp_atlases_wf(atlas_configs=atlas_configs)
             workflow.connect([
                 (inputnode, warp_atlases_wf, [('dwi_file', 'inputnode.source_file')]),
-                (_get_source_node('template_to_acpc_xfm'), warp_atlases_wf, [
-                    ('template_to_acpc_xfm', 'inputnode.template_to_acpc_xfm'),
-                ]),
                 (warp_atlases_wf, buffernode, [('outputnode.atlas_configs', 'atlas_configs')]),
             ])  # fmt:skip
 
@@ -873,8 +857,8 @@ def init_dwi_recon_anatomical_workflow(
 def init_warp_atlases_wf(atlas_configs):
     """Warp template-space atlases onto the DWI grid and convert them to MIF format.
 
-    Each atlas is reoriented to LPS+, resampled onto the DWI grid with the
-    template-to-AC-PC transform using nearest-neighbor (multi-label) interpolation,
+    Each atlas is reoriented to LPS+, resampled onto the DWI grid with its own chain of
+    transforms using nearest-neighbor (multi-label) interpolation,
     written to the derivatives with its label table, and converted to MRtrix3's MIF
     format for use in connectivity workflows.
 
@@ -883,15 +867,15 @@ def init_warp_atlases_wf(atlas_configs):
     atlas_configs : :obj:`dict`
         Atlas configurations from :func:`~qsirecon.utils.atlases.collect_atlases`,
         keyed by atlas name.
-        Each entry provides the template-space ``image``, its ``labels`` table, and
-        ``metadata``.
+        Each entry provides the template-space ``image``, its ``labels`` table,
+        ``metadata``, and ``xfm_to_anat``: the transforms that bring the atlas from the
+        template it is in to the anatomical space, in the order ANTs takes them.
+        The atlases need not be in the same template.
 
     Inputs
     ------
     source_file
         The preprocessed DWI, used both as the reference grid and to name the outputs.
-    template_to_acpc_xfm
-        Transform from template space to AC-PC space, as written by QSIPrep.
 
     Outputs
     -------
@@ -902,12 +886,7 @@ def init_warp_atlases_wf(atlas_configs):
     workflow = Workflow(name='warp_atlases_wf')
 
     inputnode = pe.Node(
-        niu.IdentityInterface(
-            fields=[
-                'source_file',
-                'template_to_acpc_xfm',
-            ],
-        ),
+        niu.IdentityInterface(fields=['source_file']),
         name='inputnode',
     )
     outputnode = pe.Node(
@@ -929,6 +908,18 @@ def init_warp_atlases_wf(atlas_configs):
     atlas_names = sorted(atlas_configs.keys())
     atlas_images = [atlas_configs[name]['image'] for name in atlas_names]
     atlas_labels = [atlas_configs[name]['labels'] for name in atlas_names]
+    atlas_xfms = [list(atlas_configs[name]['xfm_to_anat']) for name in atlas_names]
+
+    # Atlases in a template the data were not normalized to go through other templates
+    for name in atlas_names:
+        xfm_path = atlas_configs[name].get('xfm_path') or []
+        if len(xfm_path) > 2:
+            workflow.__desc__ += (
+                f'The {name} atlas is defined in {xfm_path[0]}, which the data were not '
+                f'normalized to during preprocessing, so it was mapped through '
+                f'{", ".join(xfm_path[1:-1])} with template-to-template transforms from '
+                'TemplateFlow. '
+            )
 
     # Reorient the atlases to LPS+ before resampling them
     conform_atlases = pe.MapNode(
@@ -940,16 +931,15 @@ def init_warp_atlases_wf(atlas_configs):
     conform_atlases.inputs.in_file = atlas_images
 
     # Warp all atlases to source_file's space/resolution
+    # Each atlas has its own transforms, since the atlases may be in different templates
     warp_atlases = pe.MapNode(
         ants.ApplyTransforms(interpolation='MultiLabel', dimension=3),
-        iterfield=['input_image'],
+        iterfield=['input_image', 'transforms'],
         name='warp_atlases',
     )
+    warp_atlases.inputs.transforms = atlas_xfms
     workflow.connect([
-        (inputnode, warp_atlases, [
-            ('source_file', 'reference_image'),
-            ('template_to_acpc_xfm', 'transforms'),
-        ]),
+        (inputnode, warp_atlases, [('source_file', 'reference_image')]),
         (conform_atlases, warp_atlases, [('out_file', 'input_image')]),
     ])  # fmt:skip
 
@@ -1066,46 +1056,54 @@ def _get_resampled(atlas_configs, atlas_name, to_retrieve):
     return atlas_configs[atlas_name][to_retrieve]
 
 
-def init_output_grid_wf() -> Workflow:
-    """Generate a non-oblique, uniform voxel-size grid around a brain.
+def init_output_grid_wf(output_space, name='output_grid_wf') -> Workflow:
+    """Generate a non-oblique grid around a template brain, for template-space outputs.
 
     The template image is cropped to its non-zero extent with a margin
-    (AFNI's ``3dAutobox``), deobliqued, and resampled to the requested output
-    resolution.
-    When no ``--output-resolution`` was given, the voxel size is taken from the
-    input image.
+    (AFNI's ``3dAutobox``) and deobliqued.
+    The voxel size then comes from the resolution of the requested output space:
+
+    * a physical size (``res-2mm``) is used as given;
+    * a TemplateFlow label (``res-2``) keeps the voxel size of the template image,
+      which was fetched at that resolution;
+    * with no resolution, the smallest voxel dimension of ``input_image`` (the DWI
+      reference) is used.
+
+    Parameters
+    ----------
+    output_space : :obj:`~qsirecon.utils.spaces.SpaceSpec`
+        The requested output space.
+    name : :obj:`str`, optional
+        Name of the workflow. One grid is built per output space and resolution, so
+        each needs its own name.
 
     Inputs
     ------
     template_image
-        A brain-masked image in the space the grid should cover, typically the
-        template image.
+        The brain-masked template, at the TemplateFlow resolution of the output space.
     input_image
-        The image whose voxel size is used when no output resolution was requested,
+        The image whose voxel size is used when the output space has no resolution,
         typically the DWI reference image.
 
     Outputs
     -------
     grid_image
-        The reference grid, used as ``resampling_template`` by downstream nodes.
+        The reference grid that template-space outputs are resampled onto.
 
     Returns
     -------
     workflow : :obj:`niworkflows.engine.workflows.LiterateWorkflow`
         The workflow.
     """
-    workflow = Workflow(name='output_grid_wf')
+    workflow = Workflow(name=name)
 
     inputnode = pe.Node(
         niu.IdentityInterface(fields=['template_image', 'input_image']), name='inputnode'
     )
     outputnode = pe.Node(niu.IdentityInterface(fields=['grid_image']), name='outputnode')
-    # Create the output reference grid_image
-    if config.workflow.output_resolution is None:
-        voxel_size = traits.Undefined
-    else:
-        voxel_size = config.workflow.output_resolution
-    padding = 4 if config.workflow.infant else 8
+
+    resolution = output_space.resolution
+    padding = 4 if output_space.is_infant else 8
 
     autobox_template = pe.Node(
         afni.Autobox(outputtype='NIFTI_GZ', padding=padding), name='autobox_template'
@@ -1113,18 +1111,30 @@ def init_output_grid_wf() -> Workflow:
     deoblique_autobox = pe.Node(
         afni.Warp(outputtype='NIFTI_GZ', deoblique=True), name='deoblique_autobox'
     )
-    voxel_size_chooser = pe.Node(
-        VoxelSizeChooser(voxel_size=voxel_size), name='voxel_size_chooser'
-    )
-    resample_to_voxel_size = pe.Node(
-        afni.Resample(outputtype='NIFTI_GZ'), name='resample_to_voxel_size'
-    )
-
     workflow.connect([
         (inputnode, autobox_template, [('template_image', 'in_file')]),
         (autobox_template, deoblique_autobox, [('out_file', 'in_file')]),
+    ])  # fmt:skip
+
+    if resolution is not None and resolution.kind == 'label':
+        # The template was fetched at the requested voxel size
+        workflow.connect([(deoblique_autobox, outputnode, [('out_file', 'grid_image')])])
+        return workflow
+
+    resample_to_voxel_size = pe.Node(
+        afni.Resample(outputtype='NIFTI_GZ'), name='resample_to_voxel_size'
+    )
+    workflow.connect([
         (deoblique_autobox, resample_to_voxel_size, [('out_file', 'in_file')]),
         (resample_to_voxel_size, outputnode, [('out_file', 'grid_image')]),
+    ])  # fmt:skip
+
+    if resolution is not None:
+        resample_to_voxel_size.inputs.voxel_size = tuple(resolution.zooms)
+        return workflow
+
+    voxel_size_chooser = pe.Node(VoxelSizeChooser(), name='voxel_size_chooser')
+    workflow.connect([
         (inputnode, voxel_size_chooser, [('input_image', 'input_image')]),
         (voxel_size_chooser, resample_to_voxel_size, [(('voxel_size', _tupleize), 'voxel_size')])
     ])  # fmt:skip

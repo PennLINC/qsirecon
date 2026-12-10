@@ -85,7 +85,8 @@ def init_single_subject_recon_wf(subject_id):
     )
     from ..interfaces.reports import AboutSummary, SubjectSummary
     from ..utils.atlases import collect_atlases
-    from ..utils.bids import collect_anatomical_data, get_entity
+    from ..utils.bids import collect_anatomical_data
+    from ..utils.spaces import describe_template_decision
     from .recon.anatomical import (
         init_dwi_recon_anatomical_workflow,
         init_highres_recon_anatomical_wf,
@@ -131,6 +132,8 @@ to workflows in *QSIRecon*'s documentation]\
 
     highres_anat_wfs = {}
     highres_anat_statuses = {}
+    # Atlas configs carry the transforms to one anatomical image, so each group has its own
+    atlas_configs_by_anat = {}
     for anat_num, (dwi_input, anat_input_file) in enumerate(dwis_and_anats):
         anat_key = _get_anat_key(dwi_input, anat_input_file)
         if anat_key in highres_anat_wfs:
@@ -165,8 +168,13 @@ to workflows in *QSIRecon*'s documentation]\
             subject_id=subject_id,
             session_id=_session_filter,
             needs_anat_transform=bool(config.execution.atlases),
-            infant_mode=config.workflow.infant,
             bids_filters=config.execution.bids_filters or {},
+        )
+
+        # The dataset's template transforms are only needed here, to choose atlases with
+        template_xfm_edges = highres_anat_statuses[anat_key].pop(
+            'template_xfm_edges',
+            [],
         )
 
         config.loggers.workflow.info(
@@ -203,29 +211,27 @@ to workflows in *QSIRecon*'s documentation]\
             atlas_output_dir = os.path.join(config.execution.output_dir, 'sourcedata', 'atlases')
             os.makedirs(atlas_output_dir, exist_ok=True)
 
-            # Limit atlases to ones in the specified space.
-            xfm_to_anat = anat_data.get('template_to_acpc_xfm')
-            if xfm_to_anat is None:
+            if not template_xfm_edges:
                 raise ValueError(
-                    'Atlases were requested, but no template-to-ACPC transform is available '
-                    f'for {anat_label}.'
+                    'Atlases were requested, but the input dataset has no transforms '
+                    f'between a template and the anatomical space for {anat_label}.'
                 )
 
-            template_space = get_entity(xfm_to_anat, 'from')
-            bids_filters = (config.execution.bids_filters or {}).copy()
-            bids_filters['atlas'] = bids_filters.get('atlas', {})
-            bids_filters['atlas']['template'] = template_space
-
             # Collect atlases across datasets, including built-in atlases.
+            # Each atlas is taken from the template with the shortest chain of transforms
+            # to the anatomical space, and carries that chain. Atlases are only ever
+            # written in the space of the DWI, so the output spaces only break ties, in the
+            # order they were requested, for example between the MNIInfant and
+            # MNI152NLin2009cAsym copies of an atlas for infant data normalized to both.
+            # config.execution.atlases holds --atlases tokens, whose selectors restrict
+            # the copies an atlas may be taken from; the configs are keyed by atlas name.
             atlas_configs = collect_atlases(
                 datasets=config.execution.datasets,
                 atlases=config.execution.atlases,
-                bids_filters=bids_filters,
+                bids_filters=config.execution.bids_filters or {},
+                xfm_edges=template_xfm_edges,
+                preferred_spaces=config.workflow.output_space_specs(),
             )
-            # Patch the transform into the atlas configs. Unused.
-            # This is a placeholder until we can support atlases in various spaces.
-            for atlas_name in atlas_configs.keys():
-                atlas_configs[atlas_name]['xfm_to_anat'] = xfm_to_anat
 
             # Write template-space atlases to sourcedata
             for atlas_name, atlas_config in atlas_configs.items():
@@ -255,7 +261,21 @@ to workflows in *QSIRecon*'s documentation]\
                 )
                 workflow.add_nodes([ds_atlas_labels_orig])
 
+        atlas_configs_by_anat[anat_key] = atlas_configs
+
     config.loggers.workflow.info(f'Found {len(anat_input_files)} high-res anatomicals to process')
+
+    # Each template-space grid is made from one preprocessed DWI only, the one with the
+    # highest resolution, when QSIPrep wrote a DWI at several resolutions.
+    template_plans = {}
+    template_decisions = []
+    if any(node.get('action') == 'template_map' for node in spec.get('nodes', [])):
+        template_plans, template_decisions = _plan_template_sources(
+            dwis_and_anats,
+            highres_anat_statuses,
+        )
+        for decision in template_decisions:
+            config.loggers.workflow.log(25, describe_template_decision(decision))
 
     # create a processing pipeline for the dwis in each session
     dwi_recon_wfs = {}
@@ -276,7 +296,7 @@ to workflows in *QSIRecon*'s documentation]\
 
         # Create scan-specific anatomical data (mask, atlas configs, odf ROIs for reports)
         dwi_anat_wfs[dwi_file], dwi_available_anatomical_data = init_dwi_recon_anatomical_workflow(
-            atlas_configs=atlas_configs,
+            atlas_configs=atlas_configs_by_anat[anat_key],
             prefer_dwi_mask=False,
             needs_anat_transform=bool(config.execution.atlases),
             extras_to_make=spec.get('anatomical', []),
@@ -288,6 +308,10 @@ to workflows in *QSIRecon*'s documentation]\
             'dwi_metadata': config.execution.layout.get_metadata(dwi_file),
             **dwi_available_anatomical_data,
         }
+        # The template spaces this DWI's scalar maps are warped to, and those made from
+        # another resolution of the same DWI instead
+        inputs_dict.update(template_plans.get(dwi_file, {}))
+
         # Load bval file and determine number of shells
         bval_file = config.execution.layout.get_bval(dwi_file)
         shell_scheme = _classify_shell_scheme(bval_file, 5)
@@ -354,8 +378,9 @@ to workflows in *QSIRecon*'s documentation]\
         SubjectSummary(
             subject_id=subject_id,
             subjects_dir=config.execution.fs_subjects_dir,
-            std_spaces=['MNIInfant' if config.workflow.infant else 'MNI152NLin2009cAsym'],
+            std_spaces=_summarize_output_spaces(highres_anat_statuses.values()),
             nstd_spaces=[],
+            template_sources=[describe_template_decision(d) for d in template_decisions],
             dwi=dwi_files,
             t1w=t1w_files,
             t2w=t2w_files,
@@ -405,6 +430,90 @@ to workflows in *QSIRecon*'s documentation]\
             workflow.get_node(node).inputs.datatype = 'figures'
 
     return workflow
+
+
+def _summarize_output_spaces(statuses):
+    """Name every requested output space and resolution, for the subject summary.
+
+    Parameters
+    ----------
+    statuses : iterable of :obj:`dict`
+        The anatomical statuses of the subject, each of which may hold the output
+        spaces that were resolved for it under ``output_space_xfms``.
+
+    Returns
+    -------
+    names : :obj:`list` of :obj:`str`
+        One name per space and resolution, such as ``MNI152NLin2009cAsym (res-2mm)``,
+        in the order requested. A cohort is appended to its template as ``+<cohort>``.
+        When no transforms were found, so that nothing was resolved, the spaces are
+        named as they were requested.
+    """
+    from ..utils.spaces import SpaceSpec
+
+    specs = [
+        SpaceSpec.from_token(space_xfms['token'])
+        for status in statuses
+        for space_xfms in status.get('output_space_xfms') or []
+    ]
+    if not specs:
+        specs = config.workflow.output_space_specs()
+
+    names = []
+    for spec in specs:
+        name = spec.fullname
+        if spec.res_label:
+            name += f' (res-{spec.res_label})'
+
+        if name not in names:
+            names.append(name)
+
+    return names
+
+
+def _plan_template_sources(dwis_and_anats, statuses):
+    """Choose which preprocessed DWI each template-space output grid is made from.
+
+    DWIs that differ only in their ``res`` entity, such as the ``res-nativemin`` and
+    ``res-2mm`` outputs QSIPrep wrote for one acquisition, are compared by the voxel size
+    in their headers. See :func:`~qsirecon.utils.spaces.assign_template_sources`.
+
+    Parameters
+    ----------
+    dwis_and_anats : :obj:`list` of :obj:`tuple`
+        The subject's DWIs, as :obj:`bids.layout.BIDSFile`, each with its anatomical image.
+    statuses : :obj:`dict`
+        The anatomical status of each anatomical workflow, by its key
+        (:func:`_get_anat_key`), with the output spaces resolved for it.
+
+    Returns
+    -------
+    plans : :obj:`dict`
+        By DWI path, the ``output_space_xfms`` and ``template_map_skipped`` entries of
+        its ``inputs_dict``.
+    decisions : :obj:`list` of :obj:`dict`
+        One entry per output that more than one DWI or output space could have made.
+    """
+    import nibabel as nb
+
+    from ..utils.spaces import assign_template_sources
+
+    dwis = []
+    for dwi_input, anat_input in dwis_and_anats:
+        status = statuses[_get_anat_key(dwi_input, anat_input)]
+        group = tuple(
+            sorted((key, str(value)) for key, value in dwi_input.entities.items() if key != 'res')
+        )
+        dwis.append(
+            {
+                'path': dwi_input.path,
+                'group': group,
+                'zooms': nb.load(dwi_input.path).header.get_zooms()[:3],
+                'output_space_xfms': status.get('output_space_xfms') or [],
+            }
+        )
+
+    return assign_template_sources(dwis)
 
 
 def _get_wf_name(dwi_file):

@@ -42,10 +42,12 @@ were calculated using SIFT2_ :footcite:p:`smith2015sift2` and were included for 
 structural connectivity matrix.
 
 .. warning::
-  We don't recommend using ACT with FAST segmentations. The full benefits of ACT
-  require very precise tissue boundaries and FAST just doesn't do this reliably
-  enough. We strongly recommend the ``hsvs`` segmentation if you're going to
-  use ACT. Note that this requires ``--fs-subjects-dir``
+  The ACT workflows use the ``hsvs`` segmentation, which requires ``--fs-subjects-dir``.
+
+  In previous versions, the ``*_ACT-fast`` workflows and :ref:`csdsi_3dshore` ran without
+  creating a tissue segmentation, so their tractography and SIFT2 outputs
+  (including those in ``qsirecon-MRtrix3_act-FAST`` and ``qsirecon-MRtrix3_fork-SS3T_act-FAST``)
+  were computed *without* anatomical constraints.
 
 
 .. _mrtrix_dwi_outputs:
@@ -83,16 +85,6 @@ used for tractography and the T1w segmentation is used for anatomical constraint
 The T1w segmentation uses the hybrid surface volume segmentation (hsvs) :footcite:p:`smith2020hybrid` and
 requires ``--fs-subjects-dir``.
 This workflow produces :ref:`mrtrix_dwi_outputs` and :ref:`mrtrix_anatomical_outputs`.
-
-.. _mrtrix_multishell_msmt_ACT-fast:
-
-``mrtrix_multishell_msmt_ACT-fast``
-===================================
-
-Identical to :ref:`mrtrix_multishell_msmt_ACT-hsvs` except FSL's FAST is used for
-tissue segmentation. This workflow is not recommended.
-This workflow produces :ref:`mrtrix_dwi_outputs`.
-
 
 .. _mrtrix_multishell_msmt_noACT:
 
@@ -143,15 +135,6 @@ The T1w segmentation uses the hybrid surface volume segmentation (hsvs) :footcit
 requires ``--fs-subjects-dir``.
 This workflow produces :ref:`mrtrix_dwi_outputs` and :ref:`mrtrix_anatomical_outputs`.
 
-.. _mrtrix_singleshell_ss3t_ACT-fast:
-
-``mrtrix_singleshell_ss3t_ACT-fast``
-====================================
-
-Identical to :ref:`mrtrix_singleshell_ss3t_ACT-hsvs` except FSL's FAST is used for
-tissue segmentation. This workflow is not recommended.
-This workflow produces :ref:`mrtrix_dwi_outputs`.
-
 .. _mrtrix_singleshell_ss3t_noACT:
 
 ``mrtrix_singleshell_ss3t_noACT``
@@ -174,24 +157,27 @@ This workflow uses the AFQ :footcite:p:`pyafq2` implemented in Python
 and then extract tissue properties along those pathways. See the `pyAFQ documentation <https://tractometry.org/pyAFQ/>`_ .
 
 pyAFQ (version 3 and later) requires anatomical images that are aligned with the DWI data:
-the preprocessed T1w image, its brain mask, and the CSF, GM and WM tissue probability maps
-that QSIPrep writes alongside it.
-The brain mask is used as the brain mask of the DWI data,
-and the tissue probability maps constrain tractography anatomically
-and define the white matter/gray matter interface in which tractography is seeded.
-Because these come from QSIPrep, pyAFQ's neural-network segmentation models are not needed.
+the preprocessed T1w image and its brain mask.
+The brain mask is used as the brain mask of the DWI data.
+pyAFQ also uses CSF, GM and WM tissue probability maps to constrain tractography anatomically
+and to define the white matter/gray matter interface in which tractography is seeded.
+If the preprocessed data include all three maps (``label-{CSF,GM,WM}_probseg``),
+as older versions of QSIPrep wrote them, QSIRecon passes them to pyAFQ.
+Otherwise, pyAFQ estimates them by segmenting the T1w image
+with SynthSeg2 :footcite:p:`synthseg,synthseg2`.
 Any pyAFQ parameter in the recon spec that the installed version of pyAFQ does not recognize
 is dropped with a warning in the log.
 A top-level parameter set to an empty string (``''``) is passed to pyAFQ as ``None``.
 A tracking, segmentation or cleaning parameter set to an empty string is not passed,
 so pyAFQ's own default applies.
 
-pyAFQ loads its bundle templates from ``$AFQ_HOME`` (``~/AFQ_data`` by default) and downloads
-them from figshare when they are missing.
-The QSIRecon container image ships these templates, so containerized runs do not need network
+pyAFQ loads its bundle templates and the SynthSeg2 model from ``$AFQ_HOME``
+(``~/AFQ_data`` by default) and downloads them from figshare when they are missing.
+The QSIRecon container image ships these files, so containerized runs do not need network
 access for them.
 Outside the container, pyAFQ's own download can be answered by figshare with a bot-check page
-instead of the file, which later fails with an ``is not a gzip file`` error.
+instead of the file, which later fails with an ``is not a gzip file`` or
+``File is not a zip file`` error.
 In that case, delete the offending file and run ``scripts/fetch_afq_templates.py`` from the
 QSIRecon repository to populate ``$AFQ_HOME``.
 
@@ -245,8 +231,10 @@ See the `MPAT documentation <https://github.com/rokemlab/MPAT>`_ for a descripti
 pyAFQ supplies everything apart from the chain: the constrained spherical deconvolution
 fODFs, the white matter/gray matter interface in which walkers are seeded, the bundle
 definitions, and their regions of interest warped from the MNI template into the subject.
-As with :ref:`pyafq_tractometry`, the preprocessed anatomical image, brain mask and CSF, GM and
-WM probability maps from QSIPrep are required.
+The preprocessed anatomical image, brain mask and CSF, GM and WM probability maps from QSIPrep
+are required.
+Unlike :ref:`pyafq_tractometry`, MPAT does not fall back to SynthSeg2 when the probability maps
+are missing, so it cannot run on data from versions of QSIPrep that do not write them.
 Because the chain's absorbing states come from these T1w-based tissue maps,
 susceptibility distortion correction is recommended so that the DWI data line up with them.
 Walkers move through voxels where the WM partial volume exceeds 0.4, end in gray matter,
@@ -755,6 +743,9 @@ are then used for two purposes
  2. To estimate signal for a multishell (specifically HCP) sampling scheme, which is run
     through the  pipeline
 
+The tractography uses the hybrid surface volume segmentation (hsvs) :footcite:p:`smith2020hybrid`
+for anatomical constraints, which requires ``--fs-subjects-dir``.
+
 All outputs, including the imputed HCP sequence are saved in the outputs directory.
 
 Scalar Maps
@@ -868,15 +859,11 @@ the model-fitting workflows and which sampling schemes work with them.
 +------------------------------------------------+-------------+------------+-----------------+
 |:ref:`mpat_tractography`                        |     Yes     |    No      |      Yes        |
 +------------------------------------------------+-------------+------------+-----------------+
-|:ref:`mrtrix_multishell_msmt_ACT-fast`\*        |     Yes     |    No      |      No         |
-+------------------------------------------------+-------------+------------+-----------------+
 |:ref:`mrtrix_multishell_msmt_ACT-hsvs`          |     Yes     |    No      |      No         |
 +------------------------------------------------+-------------+------------+-----------------+
 |:ref:`mrtrix_multishell_msmt_noACT`             |     Yes     |    No      |      No         |
 +------------------------------------------------+-------------+------------+-----------------+
 |:ref:`mrtrix_multishell_msmt_pyafq_tractometry` |     Yes     |    No      |      Yes        |
-+------------------------------------------------+-------------+------------+-----------------+
-|:ref:`mrtrix_singleshell_ss3t_ACT-fast`\*       |     No      |    No      |      Yes        |
 +------------------------------------------------+-------------+------------+-----------------+
 |:ref:`mrtrix_singleshell_ss3t_ACT-hsvs`         |     No      |    No      |      Yes        |
 +------------------------------------------------+-------------+------------+-----------------+
@@ -987,12 +974,120 @@ Using custom atlases
 
 It's possible to use your own atlases provided you organize the atlases into BIDS-Atlas datasets.
 Users can control which atlases are used with the ``--atlases`` and ``--datasets`` parameters.
+When an atlas is available in more than one template or resolution,
+``--atlases`` can also name the copy to use (see :ref:`atlas_selectors`).
 
-The nifti images should be registered to the
+The nifti images should be registered to a TemplateFlow template, named by the ``tpl-``
+entity of the atlas file (and ``cohort-``, for templates that have cohorts).
+Atlases in ``MNI152NLin2009cAsym`` should be registered to the
 `MNI152NLin2009cAsym <https://github.com/PennLINC/qsirecon/blob/main/qsirecon/data/mni_1mm_t1w_lps.nii.gz>`_
 included in *QSIRecon*.
 It is essential that your images are in the LPS+ orientation and have the sform zeroed-out in the header.
 **Be sure to check for alignment and orientation** in your outputs.
+
+.. _atlas_templates:
+
+Which template an atlas is taken from
+-------------------------------------
+
+Atlases are warped into the space of the DWI, so the template an atlas comes from does not
+show in the outputs, and ``--output-spaces`` plays no part in it.
+*QSIRecon* does not estimate a normalization; it warps each atlas with transforms that
+already exist:
+
+- If the atlas is available in a template the data were normalized to in *QSIPrep*,
+  that copy is used, with the transform from the input dataset.
+  For example, data preprocessed with ``MNIInfant:cohort-2`` use the ``MNIInfant`` cohort 2
+  copy of an atlas that has one.
+- Otherwise the atlas is chained to the anatomical space through the template-to-template
+  transforms that `TemplateFlow <https://www.templateflow.org>`_ distributes, and the copy
+  with the shortest chain is used.
+  For example, an atlas that only exists in ``MNI152NLin2009cAsym`` reaches data that
+  were normalized to ``MNIInfant`` cohort 2 through ``MNI152NLin6Asym``.
+  A warning in the log, and the methods boilerplate, name the templates the atlas goes
+  through.
+  Between equally long chains, a copy in another cohort of the template the data were
+  normalized to is preferred.
+- Between equally long chains, in either case, a copy in the space requested with
+  ``--output-spaces`` wins.
+  For example, *QSIPrep* run with ``--infant`` and its default output spaces writes
+  transforms for both ``MNI152NLin2009cAsym`` and ``MNIInfant``, so both copies of an atlas
+  are one transform away; ``--output-spaces MNIInfant:cohort-auto`` selects the
+  ``MNIInfant`` copy.
+- If no chain of transforms reaches any copy of the atlas, *QSIRecon* stops with an error.
+
+Atlases requested together may come from different templates.
+
+.. warning::
+   Each transform in a chain adds registration error, and a transform between an adult
+   and an infant template is the least reliable kind.
+   Check the alignment of chained atlases in the outputs.
+   The template-to-template transforms are downloaded when the workflow is built,
+   so a chained atlas needs network access unless they are already in
+   ``$TEMPLATEFLOW_HOME``.
+
+.. _atlas_selectors:
+
+Choosing a copy of an atlas
+---------------------------
+
+To use one particular copy of an atlas, follow its name in ``--atlases`` with selectors,
+in the way a template is followed by a cohort and a resolution in ``--output-spaces``
+(see :ref:`output_spaces`)::
+
+    --atlases 4S156Parcels
+    --atlases 4S156Parcels:tpl-MNI152NLin2009cAsym:res-01
+    --atlases 4S156Parcels:tpl-MNIInfant:cohort-2 AAL116
+
+An atlas name alone keeps the automatic choice described above.
+An atlas with selectors is only taken from the copies they describe:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Selector
+     - Matches
+   * - ``tpl-<label>``
+     - The template the atlas is in.
+   * - ``cohort-<label>``
+     - The cohort of that template. It needs a ``tpl-``.
+       A template that has cohorts, such as ``MNIInfant``, needs a cohort;
+       ``cohort-auto`` is not accepted here.
+   * - ``res-<label>``
+     - The ``res`` entity of the atlas file.
+   * - ``desc-<label>``
+     - The ``desc`` entity of the atlas file.
+   * - ``seg-<label>``
+     - The ``seg`` entity of the atlas file.
+
+A few things to keep in mind:
+
+- Selectors are per atlas, so one command can pin some atlases and leave others automatic.
+- Labels are matched literally: ``res-01`` and ``res-1`` are different.
+- ``res-`` only selects a file.
+  Atlases are always resampled onto the grid of the preprocessed DWI, so a voxel size
+  (``res-2mm``) is not accepted.
+- Selectors that leave more than one template to choose from (``4S156Parcels:res-01``,
+  for example) restrict the copies, and the one with the shortest chain of transforms is
+  used.
+- *QSIRecon* stops with an error if no copy of the atlas matches the selectors (the error
+  lists the copies that were found), or if no chain of transforms brings the selected
+  copy into the anatomical space.
+  A pinned copy is never replaced by another one.
+- Each atlas may be requested once.
+  Outputs are named after the atlas alone (``seg-<atlas>``),
+  so two copies of one atlas would be written to the same files.
+- The atlas name alone is still what appears in the outputs.
+
+When an atlas has several resolutions in the template that is used and no ``res-``
+selector chooses between them, the one with the smallest voxels is used,
+and a warning in the log lists the images that were available.
+
+To restrict where every atlas may be taken from, add a ``template`` entry to the ``atlas``
+section of a ``--bids-filter-file``.
+The selectors of an atlas must agree with that section:
+*QSIRecon* stops with an error if, for example, the filter file names one template and
+a ``tpl-`` selector names another.
 
 
 Connectivity Measures

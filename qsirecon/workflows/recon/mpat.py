@@ -101,8 +101,16 @@ def init_mpat_wf(inputs_dict, name='mpat', qsirecon_suffix='', params={}):
             'preprocessed inputs.'
         )
 
-    # plot_reports is added to every node by --skip-odf-reports; MPAT makes no ODF plots.
-    unknown = sorted(set(params) - {'pyafq', 'mpat', 'plot_reports'})
+    # MPAT walks where the white matter partial volume exceeds 0.4, so it needs QSIPrep's tissue
+    # probability maps rather than pyAFQ's SynthSeg2 estimates.
+    if not inputs_dict.get('has_qsiprep_probsegs', False):
+        raise ValueError(
+            'MPAT requires CSF, GM and WM probability maps aligned with the T1w image '
+            '(the QSIPrep label-{CSF,GM,WM}_probseg outputs), but at least one is missing '
+            'from the preprocessed inputs.'
+        )
+
+    unknown = sorted(set(params) - {'pyafq', 'mpat'})
     if unknown:
         raise ValueError(
             f'Unknown MPAT parameters: {", ".join(unknown)}. '

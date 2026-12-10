@@ -579,7 +579,6 @@ workflows:
           matrix:
             parameters:
               marker:
-                - mrtrix_singleshell_ss3t_act
                 - mrtrix_singleshell_ss3t_noact
                 - ss3t_fod_autotrack
                 - mrtrix_multishell_msmt_hsvs
@@ -611,7 +610,6 @@ workflows:
 
       - merge_coverage:
           requires:
-            - mrtrix_singleshell_ss3t_act
             - mrtrix_singleshell_ss3t_noact
             - ss3t_fod_autotrack
             - mrtrix_multishell_msmt_hsvs

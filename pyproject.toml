@@ -33,8 +33,9 @@ dependencies = [
     "niworkflows >= 1.13,< 1.14",
     "packaging",  # for version string parsing
     "psutil <= 5.9.8",
+    # The nn extra (onnxruntime) runs SynthSeg2 when there are no tissue probability maps.
     # MPAT (the mpat extra) needs pyAFQ 3.4 or newer.
-    "pyAFQ >= 3.4, < 4",
+    "pyAFQ[nn] >= 3.4, < 4",
     "pybids",
     "pyyaml",
     "requests",
@@ -284,7 +285,6 @@ quote-style = "single"
 addopts = '-m "not integration"'
 markers = [
     "integration: integration tests to skip by default",
-    "mrtrix_singleshell_ss3t_act: test 1",
     "mrtrix_singleshell_ss3t_noact: test 2",
     "amico_noddi: test 5",
     "dipy_mapmri: test 7",

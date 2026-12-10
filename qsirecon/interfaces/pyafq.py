@@ -119,8 +119,8 @@ def participant_afq_kwargs(kwargs, files, n_procs):
                 f'Ignoring "{key}" from the recon spec. QSIRecon sets it from its own inputs.'
             )
 
-    # Use the tissue probability maps that come with the preprocessed data instead of
-    # letting pyAFQ segment the T1w with a neural network.
+    # Use the tissue probability maps that come with the preprocessed data, when all three are
+    # available. Otherwise "pve" stays unset, and pyAFQ segments the T1w with SynthSeg2.
     probsegs = {name: files.get(f'{name.lower()}_probseg') for name in ('CSF', 'GM', 'WM')}
     if all(probsegs.values()):
         kwargs['pve'] = PVEImages(
@@ -156,13 +156,13 @@ class PyAFQRecon(SimpleInterface):
         kwargs = participant_afq_kwargs(self.inputs.kwargs, files, self.inputs.n_procs)
 
         # Tractography in pyAFQ is anatomically constrained, which requires CSF, GM and WM
-        # probability maps.
+        # probability maps. participant_afq_kwargs uses the ones that come with the preprocessed
+        # data, if there are any. Otherwise "pve" is unset, so pyAFQ segments the T1w with
+        # SynthSeg2.
         if 'pve' not in kwargs and files['tck_file'] is None:
-            raise ValueError(
-                'pyAFQ tractography requires CSF, GM and WM probability maps aligned with the '
-                'T1w image (the QSIPrep label-{CSF,GM,WM}_probseg outputs), but at least one '
-                'is missing. Provide them with the preprocessed data, or use a recon spec that '
-                'imports tractography from another node (use_external_tracking: true).'
+            LOGGER.info(
+                'CSF, GM and WM probability maps were not all provided. '
+                'pyAFQ will segment the T1w image with SynthSeg2.'
             )
 
         output_dir = shim_dir + '/PYAFQ/'

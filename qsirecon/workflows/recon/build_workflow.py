@@ -284,10 +284,6 @@ def workflow_from_spec(inputs_dict, node_spec):
             config.loggers.workflow.warning('overwriting scalars_from in parameters')
         parameters['scalars_from'] = node_spec['scalars_from']
 
-    if config.execution.skip_odf_reports:
-        config.loggers.workflow.info('skipping ODF plots for %s', node_name)
-        parameters['plot_reports'] = False
-
     if node_name is None:
         raise Exception(f'Node {node_spec} must have a "name" attribute')
     kwargs = {
