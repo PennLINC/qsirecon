@@ -225,7 +225,9 @@ The FODs come from multi-shell multi-tissue CSD with ``dhollander`` response fun
 as in TractSeg's own pipeline, and are not intensity-normalized with ``mtnormalise``.
 The FODs are written to ``qsirecon-TractSeg``, along with TractSeg's outputs.
 
-TractSeg runs on the CPU. TractSeg's own tool estimates that inference takes about 4.5 GB of memory.
+TractSeg runs on the CPU.
+Segmenting bundles takes about 5 GB of memory, and segmenting bundle ends about 9 GB,
+whatever the size of the data.
 TractSeg's networks were trained on Human Connectome Project data at 1.25 mm resolution.
 TractSeg's authors note that the anterior commissure and fornix are often incomplete
 in other data.

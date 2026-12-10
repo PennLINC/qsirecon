@@ -9,6 +9,7 @@ import pytest
 from qsirecon import config
 from qsirecon.interfaces.tractseg import (
     TractSeg,
+    _predict_mean_of_3_directions,
     check_peaks_image,
     get_tractseg_bundle_names,
 )
@@ -197,11 +198,15 @@ def test_tractseg_interface(tmp_path, monkeypatch, get_probabilities):
     nb.Nifti1Image(peaks, LPS_AFFINE).to_filename(peaks_file)
     n_bundles = len(get_tractseg_bundle_names('tract_segmentation', 'TractQuerier+'))
 
+    from tractseg.libs import direction_merger
+
+    original_predict = direction_merger.get_seg_single_img_3_directions
     calls = {}
 
     def fake_run_tractseg(data, output_type, **kwargs):
         calls['data'] = data.copy()
         calls['kwargs'] = kwargs
+        calls['predict'] = direction_merger.get_seg_single_img_3_directions
         # Copy the first peak's x component into every bundle, so the orientation can be checked
         return np.repeat(data[..., :1], n_bundles, axis=3) > 0.5
 
@@ -220,6 +225,9 @@ def test_tractseg_interface(tmp_path, monkeypatch, get_probabilities):
     assert calls['kwargs']['get_probs'] is get_probabilities
     assert calls['kwargs']['nr_cpus'] == 3
     assert calls['kwargs']['tract_definition'] == 'TractQuerier+'
+    # TractSeg uses the low-memory merge while it runs, and its own function afterwards
+    assert calls['predict'] is _predict_mean_of_3_directions
+    assert direction_merger.get_seg_single_img_3_directions is original_predict
 
     out_img = nb.load(result.outputs.out_file)
     assert out_img.shape == (6, 7, 8, n_bundles)
@@ -232,3 +240,38 @@ def test_tractseg_interface(tmp_path, monkeypatch, get_probabilities):
     assert len(metadata['BundleNames']) == n_bundles
     assert metadata['Probabilities'] is get_probabilities
     json.dumps(metadata)
+
+
+@pytest.mark.parametrize('probs', [False, True])
+def test_predict_mean_of_3_directions(monkeypatch, probs):
+    """The running-sum merge gives exactly what TractSeg's own merge gives."""
+    from types import SimpleNamespace
+
+    from tractseg.libs import direction_merger, trainer
+
+    rng = np.random.default_rng(0)
+    predictions = {direction: rng.random((9, 10, 11, 12), dtype=np.float32) for direction in 'xyz'}
+
+    def fake_predict_img(Config, model, data_loader, **kwargs):
+        # Each call returns a new array, as TractSeg's does
+        return predictions[Config.SLICE_DIRECTION].copy(), None
+
+    monkeypatch.setattr(trainer, 'predict_img', fake_predict_img)
+    monkeypatch.setattr(
+        'tractseg.data.data_loader_inference.DataLoaderInference',
+        lambda Config, **kwargs: None,
+    )
+    monkeypatch.setattr(direction_merger, 'DataLoaderInference', lambda Config, **kwargs: None)
+    kwargs = {'data': None, 'scale_to_world_shape': False, 'only_prediction': True}
+
+    expected, _ = direction_merger.get_seg_single_img_3_directions(
+        SimpleNamespace(),
+        None,
+        **kwargs,
+    )
+    merged, _ = _predict_mean_of_3_directions(SimpleNamespace(), None, **kwargs)
+
+    np.testing.assert_array_equal(
+        direction_merger.mean_fusion(0.5, merged, probs=probs),
+        direction_merger.mean_fusion(0.5, expected, probs=probs),
+    )

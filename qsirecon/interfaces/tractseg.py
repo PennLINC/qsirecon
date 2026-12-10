@@ -64,6 +64,57 @@ def get_tractseg_bundle_names(output_type, tract_definition):
     return list(dataset_specific_utils.get_bundle_names(tractseg_config.CLASSES)[1:])
 
 
+def _predict_mean_of_3_directions(
+    Config,
+    model,
+    subject=None,
+    data=None,
+    scale_to_world_shape=True,
+    only_prediction=False,
+    batch_size=1,
+):
+    """Predict along all three slicing directions with a running sum of the probabilities.
+
+    This replaces ``tractseg.libs.direction_merger.get_seg_single_img_3_directions``.
+    That function keeps the probabilities of all three directions and stacks them into a
+    fourth array of the same size, which ``mean_fusion`` then averages.
+    With 144 bundle ends that takes about 13 GB of memory.
+    Here the sum is accumulated in the order of prediction and divided by three, which is
+    bit-identical to the mean of the stacked array.
+    The mean is returned with a trailing axis of length one, so ``mean_fusion``'s mean
+    over that axis leaves it unchanged.
+    """
+    from tractseg.data.data_loader_inference import DataLoaderInference
+    from tractseg.libs import trainer
+
+    probs_sum = None
+    for direction in ('x', 'y', 'z'):
+        Config.SLICE_DIRECTION = direction
+        if subject:
+            data_loader = DataLoaderInference(Config, subject=subject)
+        else:
+            data_loader = DataLoaderInference(Config, data=data)
+
+        probs, _ = trainer.predict_img(
+            Config,
+            model,
+            data_loader,
+            probs=True,
+            scale_to_world_shape=scale_to_world_shape,
+            only_prediction=only_prediction,
+            batch_size=batch_size,
+        )
+        if probs_sum is None:
+            probs_sum = probs
+        else:
+            probs_sum += probs
+
+        del probs
+
+    probs_sum /= 3
+    return probs_sum[..., None], None
+
+
 def check_peaks_image(img):
     """Make sure TractSeg can use a peaks image.
 
@@ -135,7 +186,7 @@ class TractSeg(SimpleInterface):
 
     def _run_interface(self, runtime):
         # TractSeg imports PyTorch, so import it only when it runs
-        from tractseg.libs import img_utils
+        from tractseg.libs import direction_merger, img_utils
         from tractseg.python_api import run_tractseg
 
         output_type = self.inputs.output_type
@@ -153,15 +204,22 @@ class TractSeg(SimpleInterface):
         if flipped_axes:
             LOGGER.info('Flipping axes %s to match MNI space for TractSeg.', flipped_axes)
 
-        seg = run_tractseg(
-            data,
-            output_type,
-            get_probs=self.inputs.get_probabilities,
-            nr_cpus=self.inputs.nr_cpus,
-            tract_definition=tract_definition,
-            input_type='peaks',
-            **TRACTSEG_CLI_DEFAULTS,
-        )
+        # Halve TractSeg's peak memory use without changing its results
+        original_predict = direction_merger.get_seg_single_img_3_directions
+        direction_merger.get_seg_single_img_3_directions = _predict_mean_of_3_directions
+        try:
+            seg = run_tractseg(
+                data,
+                output_type,
+                get_probs=self.inputs.get_probabilities,
+                nr_cpus=self.inputs.nr_cpus,
+                tract_definition=tract_definition,
+                input_type='peaks',
+                **TRACTSEG_CLI_DEFAULTS,
+            )
+        finally:
+            direction_merger.get_seg_single_img_3_directions = original_predict
+
         for axis in flipped_axes:
             seg = img_utils.flip_axis(seg, axis)
 

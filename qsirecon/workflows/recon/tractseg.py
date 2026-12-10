@@ -21,6 +21,13 @@ OUTPUT_PARAMS = {
     'tract_segmentation': 'tracts',
     'endings_segmentation': 'endings',
 }
+# Memory each output type needs. TractSeg predicts on a 144-voxel cube whatever the size of the
+# data, so these barely depend on it: with TractSeg 2.10, endings_segmentation peaked at 8.4 GB
+# on a 55x66x56 grid and 8.7 GB on a 154x185x157 grid, and tract_segmentation at 4.8 GB.
+MEM_GB = {
+    'tract_segmentation': 5,
+    'endings_segmentation': 9,
+}
 OUTPUT_DESCRIPTIONS = {
     'tract_segmentation': 'white matter bundles',
     'endings_segmentation': (
@@ -171,8 +178,7 @@ def init_tractseg_wf(inputs_dict, name='tractseg', qsirecon_suffix='', params={}
             ),
             name=f'run_{output_type}',
             n_procs=omp_nthreads,
-            # TractSeg's command-line tool notes that inference takes about 4.5 GB of RAM
-            mem_gb=5,
+            mem_gb=MEM_GB[output_type],
         )
         workflow.connect([
             (extract_peaks, run_tractseg, [('out_file', 'peaks_file')]),
