@@ -58,14 +58,22 @@ def test_init_mpat_wf_requires_anatomical_data():
         init_mpat_wf({'has_qsiprep_anat': False}, name='mpat', params={})
 
 
-def test_init_mpat_wf_requires_probsegs():
-    """Without QSIPrep's tissue probability maps, MPAT fails at construction, not at run time."""
-    with pytest.raises(ValueError, match='requires CSF, GM and WM probability maps'):
-        init_mpat_wf(
-            {'has_qsiprep_anat': True, 'has_qsiprep_probsegs': False},
-            name='mpat',
-            params={},
-        )
+@pytest.mark.parametrize('has_probsegs', [True, False])
+def test_init_mpat_wf_optional_probsegs(nipype_config, has_probsegs):
+    """Probability maps are only connected to MPAT when the preprocessed data have them."""
+    wf = init_mpat_wf(
+        {'has_qsiprep_anat': True, 'has_qsiprep_probsegs': has_probsegs},
+        name='mpat',
+        params={},
+    )
+    edge = wf._graph.get_edge_data(wf.get_node('inputnode'), wf.get_node('run_mpat'))
+    connected = {dest for _, dest in edge['connect']}
+    assert {'t1_file', 'mask_file'} <= connected
+    probsegs = {'csf_probseg', 'gm_probseg', 'wm_probseg'}
+    assert connected & probsegs == (probsegs if has_probsegs else set())
+    # The boilerplate says where the tissue maps came from
+    assert ('SynthSeg2' in wf.__desc__) is not has_probsegs
+    assert ('from QSIPrep' in wf.__desc__) is has_probsegs
 
 
 @pytest.mark.parametrize(
@@ -365,16 +373,37 @@ def test_mpat_datasink_names(tmp_path, in_name, entities, compress, expected):
     assert result.outputs.out_file == str(out_dir / 'sub-01' / 'dwi' / expected)
 
 
-def test_mpat_interface_requires_pve(tmp_path):
-    """The interface refuses to run MPAT without tissue probability maps."""
+@pytest.mark.parametrize(
+    ('probsegs', 'has_pve'),
+    [
+        (('csf_probseg', 'gm_probseg', 'wm_probseg'), True),
+        (('gm_probseg', 'wm_probseg'), False),
+        ((), False),
+    ],
+)
+def test_mpat_interface_optional_probsegs(tmp_path, monkeypatch, probsegs, has_pve):
+    """Without a full set of probability maps, pyAFQ is left to its SynthSeg2 default."""
+    import AFQ.api.participant
     import nibabel as nib
     import numpy as np
+    from AFQ.definitions.image import PVEImages
 
     from qsirecon.interfaces.mpat import MPATRecon
 
+    calls = []
+
+    class StopBeforeMPAT(Exception):
+        pass
+
+    def fake_participant_afq(*args, **kwargs):
+        calls.append(kwargs)
+        raise StopBeforeMPAT
+
+    monkeypatch.setattr(AFQ.api.participant, 'ParticipantAFQ', fake_participant_afq)
+
     img = nib.Nifti1Image(np.zeros((2, 2, 2), dtype=np.float32), np.eye(4))
     files = {}
-    for name in ('dwi_file', 't1_file', 'mask_file'):
+    for name in ('dwi_file', 't1_file', 'mask_file', *probsegs):
         files[name] = str(tmp_path / f'{name}.nii.gz')
         img.to_filename(files[name])
 
@@ -383,6 +412,10 @@ def test_mpat_interface_requires_pve(tmp_path):
         (tmp_path / name).write_text('0\n')
 
     interface = MPATRecon(kwargs={}, **files)
-    interface.inputs.csf_probseg = None
-    with pytest.raises(ValueError, match='probability maps'):
+    with pytest.raises(StopBeforeMPAT):
         interface.run(cwd=str(tmp_path))
+
+    (kwargs,) = calls
+    assert ('pve' in kwargs) is has_pve
+    if has_pve:
+        assert isinstance(kwargs['pve'], PVEImages)

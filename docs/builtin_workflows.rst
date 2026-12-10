@@ -231,10 +231,13 @@ See the `MPAT documentation <https://github.com/rokemlab/MPAT>`_ for a descripti
 pyAFQ supplies everything apart from the chain: the constrained spherical deconvolution
 fODFs, the white matter/gray matter interface in which walkers are seeded, the bundle
 definitions, and their regions of interest warped from the MNI template into the subject.
-The preprocessed anatomical image, brain mask and CSF, GM and WM probability maps from QSIPrep
-are required.
-Unlike :ref:`pyafq_tractometry`, MPAT does not fall back to SynthSeg2 when the probability maps
-are missing, so it cannot run on data from versions of QSIPrep that do not write them.
+As with :ref:`pyafq_tractometry`, the preprocessed anatomical image and brain mask are required.
+If the preprocessed data include CSF, GM and WM probability maps (``label-{CSF,GM,WM}_probseg``),
+QSIRecon passes them to pyAFQ.
+Otherwise, pyAFQ estimates them by segmenting the T1w image with SynthSeg2
+:footcite:p:`synthseg,synthseg2`.
+In that case, MPAT also uses SynthSeg2's thalami in place of the template's thalamus
+in bundle start and end regions.
 Because the chain's absorbing states come from these T1w-based tissue maps,
 susceptibility distortion correction is recommended so that the DWI data line up with them.
 Walkers move through voxels where the WM partial volume exceeds 0.4, end in gray matter,

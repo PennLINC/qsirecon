@@ -283,12 +283,12 @@ class MPATRecon(SimpleInterface):
             ),
         )
         kwargs = participant_afq_kwargs(self.inputs.kwargs, files, self.inputs.n_procs)
-        # MPAT walks where the white matter partial volume exceeds 0.4, so it needs the
-        # tissue probability maps. Without them pyAFQ would run SynthSeg on the T1w.
+        # MPAT walks where the white matter partial volume exceeds 0.4. Without a full set of
+        # tissue probability maps, "pve" is unset and pyAFQ estimates it with SynthSeg2.
         if 'pve' not in kwargs:
-            raise ValueError(
-                'MPAT requires CSF, GM and WM probability maps aligned with the T1w image '
-                '(the QSIPrep label-{CSF,GM,WM}_probseg outputs), but at least one is missing.'
+            LOGGER.info(
+                'CSF, GM and WM probability maps were not all provided. '
+                'pyAFQ will segment the T1w image with SynthSeg2 for MPAT.'
             )
 
         if kwargs.get('bundle_info') is None:

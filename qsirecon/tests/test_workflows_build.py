@@ -33,8 +33,6 @@ def _build_node_names(spec_name, acpc_to_template_xfm):
         'has_qsiprep_anat': True,
         'has_qsiprep_anat_transforms': True,
         'has_qsiprep_5tt_hsvs': True,
-        # MPAT needs QSIPrep's tissue probability maps
-        'has_qsiprep_probsegs': True,
         'output_space_xfms': [
             {
                 'token': 'MNI152NLin2009cAsym',

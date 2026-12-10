@@ -96,18 +96,17 @@ def init_mpat_wf(inputs_dict, name='mpat', qsirecon_suffix='', params={}):
     """
     if not inputs_dict.get('has_qsiprep_anat', False):
         raise ValueError(
-            'MPAT requires an anatomical image, brain mask and tissue probability maps aligned '
-            'with the DWI data, but no high-resolution anatomical data were found in the '
-            'preprocessed inputs.'
+            'MPAT requires an anatomical image and brain mask aligned with the DWI data, but no '
+            'high-resolution anatomical data were found in the preprocessed inputs.'
         )
 
-    # MPAT walks where the white matter partial volume exceeds 0.4, so it needs QSIPrep's tissue
-    # probability maps rather than pyAFQ's SynthSeg2 estimates.
-    if not inputs_dict.get('has_qsiprep_probsegs', False):
-        raise ValueError(
-            'MPAT requires CSF, GM and WM probability maps aligned with the T1w image '
-            '(the QSIPrep label-{CSF,GM,WM}_probseg outputs), but at least one is missing '
-            'from the preprocessed inputs.'
+    # MPAT walks where the white matter partial volume exceeds 0.4. Without QSIPrep's tissue
+    # probability maps, pyAFQ estimates them from the anatomical image with SynthSeg2.
+    has_probsegs = inputs_dict.get('has_qsiprep_probsegs', False)
+    if not has_probsegs:
+        config.loggers.workflow.info(
+            'The preprocessed data do not include CSF, GM and WM probability maps, so pyAFQ will '
+            'segment the anatomical image with SynthSeg2 for MPAT.'
         )
 
     unknown = sorted(set(params) - {'pyafq', 'mpat'})
@@ -157,12 +156,27 @@ def init_mpat_wf(inputs_dict, name='mpat', qsirecon_suffix='', params={}):
             # MPAT specs run in T1w space, so the QSIPrep anatomical outputs qualify.
             ('acpc_preproc', 't1_file'),
             ('acpc_brain_mask', 'mask_file'),
-            ('acpc_csf_probseg', 'csf_probseg'),
-            ('acpc_gm_probseg', 'gm_probseg'),
-            ('acpc_wm_probseg', 'wm_probseg'),
         ]),
         (run_mpat, outputnode, [('mpat_dir', 'mpat_dir')]),
     ])  # fmt:skip
+
+    if has_probsegs:
+        workflow.connect([
+            (inputnode, run_mpat, [
+                ('acpc_csf_probseg', 'csf_probseg'),
+                ('acpc_gm_probseg', 'gm_probseg'),
+                ('acpc_wm_probseg', 'wm_probseg'),
+            ]),
+        ])  # fmt:skip
+
+    tissue_source = (
+        'the tissue probability maps from QSIPrep'
+        if has_probsegs
+        else (
+            'tissue probability maps estimated from the anatomical image by pyAFQ, '
+            'using SynthSeg2 [@synthseg;@synthseg2]'
+        )
+    )
 
     suffix_str = f' (outputs written to qsirecon-{qsirecon_suffix})' if qsirecon_suffix else ''
     run = run_mpat.inputs
@@ -178,7 +192,7 @@ def init_mpat_wf(inputs_dict, name='mpat', qsirecon_suffix='', params={}):
         'per one-voxel hop. '
         'The fiber orientation distributions, white matter/gray matter interface seeds, '
         f'and bundle definitions came from pyAFQ [@pyafq; @pyafq2] with the settings '
-        f'{afq_kwargs!s}, using the tissue probability maps from QSIPrep. '
+        f'{afq_kwargs!s}, using {tissue_source}. '
         'Walkers moved through voxels where the white matter partial volume exceeded 0.4, '
         f'and solves stopped when the remaining walker mass fell below {run.tol:g}.'
     )
