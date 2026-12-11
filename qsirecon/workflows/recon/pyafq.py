@@ -12,6 +12,7 @@ import nipype.pipeline.engine as pe
 from AFQ.recognition.cleaning import clean_bundle
 from AFQ.recognition.recognize import recognize
 from AFQ.tasks.utils import get_default_args
+from niworkflows.engine.workflows import LiterateWorkflow as Workflow
 
 from ... import config
 from ...interfaces.bids import ReconDerivativesDataSink
@@ -84,6 +85,14 @@ def _parse_qsirecon_params_dict(params_dict):
     return kwargs
 
 
+def _describe_afq_settings(kwargs):
+    """Describe the pyAFQ keyword arguments for the methods text."""
+    if not kwargs:
+        return 'its default settings'
+
+    return f'the settings `{kwargs!s}`'
+
+
 def init_pyafq_wf(inputs_dict, name='afq', qsirecon_suffix='', params={}):
     """Run PyAFQ on some qsirecon outputs
 
@@ -102,12 +111,7 @@ def init_pyafq_wf(inputs_dict, name='afq', qsirecon_suffix='', params={}):
             'high-resolution anatomical data were found in the preprocessed inputs.'
         )
 
-    workflow = pe.Workflow(name=name)
-    suffix_str = f' (outputs written to qsirecon-{qsirecon_suffix})' if qsirecon_suffix else ''
-    workflow.__desc__ = (
-        f'\n\n#### PyAFQ{suffix_str}\n\n'
-        f'PyAFQ run on version {AFQ.__version__} with the following configuration: '
-    )
+    workflow = Workflow(name=name)
 
     inputnode = pe.Node(
         niu.IdentityInterface(fields=recon_workflow_input_fields + ['tck_file']), name='inputnode'
@@ -119,7 +123,12 @@ def init_pyafq_wf(inputs_dict, name='afq', qsirecon_suffix='', params={}):
     omp_nthreads = config.nipype.omp_nthreads
     kwargs = _parse_qsirecon_params_dict(params)
 
-    workflow.__desc__ += f'{kwargs!s}.'
+    suffix_str = f' (outputs written to qsirecon-{qsirecon_suffix})' if qsirecon_suffix else ''
+    workflow.__desc__ = (
+        f'\n\n#### pyAFQ{suffix_str}\n\n'
+        f'Tractometry was performed with pyAFQ (version {AFQ.__version__}) [@pyafq; @pyafq2], '
+        f'using {_describe_afq_settings(kwargs)}.'
+    )
 
     use_external_tracking = params.get('use_external_tracking', False)
     has_probsegs = inputs_dict.get('has_qsiprep_probsegs', False)
@@ -130,7 +139,7 @@ def init_pyafq_wf(inputs_dict, name='afq', qsirecon_suffix='', params={}):
         )
         workflow.__desc__ += (
             ' Tissue probability maps for anatomically constrained tractography were estimated '
-            'from the anatomical image by PyAFQ, using SynthSeg2 [@synthseg;@synthseg2].'
+            'from the anatomical image by pyAFQ, using SynthSeg2 [@synthseg;@synthseg2].'
         )
 
     run_afq = pe.Node(
