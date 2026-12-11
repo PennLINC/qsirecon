@@ -743,6 +743,8 @@ def test_tractseg_recon(data_dir, output_dir, working_dir):
     This tests the following features:
     - TractSeg bundle and bundle end segmentation on MRtrix3 msmt_csd peaks, on the CPU,
       with the weights cached in the image
+    - TractSeg tract orientation maps (TOMs), with the TOM weights cached in the image
+    - TractSeg's bundle-specific tracking on the TOMs, under QSIRecon's forkserver default
 
     Inputs
     ------
@@ -762,7 +764,7 @@ def test_tractseg_recon(data_dir, output_dir, working_dir):
         'participant',
         f'-w={work_dir}',
         '--sloppy',
-        '--recon-spec=mrtrix_multishell_msmt_tractseg',
+        '--recon-spec=tractseg_tracking_test',
     ]
 
     _run_and_generate(TEST_NAME, parameters, test_main=False)
