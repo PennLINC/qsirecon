@@ -1,0 +1,36 @@
+anatomical: []
+description: Test spec for the tractseg_recon integration test. The same nodes as
+    mrtrix_multishell_msmt_tractseg, plus TractSeg's TOMs and bundle-specific tracking.
+name: tractseg_tracking_test
+nodes:
+-   action: csd
+    input: qsirecon
+    name: msmt_csd
+    parameters:
+        fod:
+            algorithm: msmt_csd
+            max_sh:
+            - 8
+            - 8
+            - 8
+        mtnormalize: false
+        response:
+            algorithm: dhollander
+    qsirecon_suffix: TractSeg
+    software: MRTrix3
+-   action: tract_segmentation
+    input: msmt_csd
+    name: tractseg
+    parameters:
+        output_types:
+        - tract_segmentation
+        - endings_segmentation
+        - TOM
+        - tracking
+        tract_definition: TractQuerier+
+        get_probabilities: false
+        # Fewer than the default 2000 streamlines per bundle, to keep the test short
+        nr_fibers: 200
+    qsirecon_suffix: TractSeg
+    software: TractSeg
+space: T1w

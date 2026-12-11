@@ -7,7 +7,8 @@ image keeps that network access out of every run and out of CI, and lets the ima
 read-only.
 
 Only the networks QSIRecon supports are fetched: bundle segmentation (TractQuerier+ and XTRACT
-definitions) and bundle end segmentation. Each file is checked against Zenodo's MD5 checksum.
+definitions), bundle end segmentation, and the four networks for tract orientation maps (TOMs).
+Each file is checked against Zenodo's MD5 checksum.
 """
 
 import argparse
@@ -19,6 +20,8 @@ import urllib.request
 
 # File names TractSeg 2.10 looks for (tractseg.libs.utils.download_pretrained_weights),
 # with the Zenodo file each one is downloaded from and its MD5 checksum.
+# TractSeg loads the TOM weights from ~/.tractseg rather than $TRACTSEG_WEIGHTS_DIR;
+# QSIRecon's TractSeg interface points it at $TRACTSEG_WEIGHTS_DIR.
 WEIGHTS = {
     'pretrained_weights_tract_segmentation_v3.npz': (
         'https://zenodo.org/records/3518348/files/best_weights_ep220.npz?download=1',
@@ -31,6 +34,22 @@ WEIGHTS = {
     'pretrained_weights_tract_segmentation_xtract_v1.npz': (
         'https://zenodo.org/records/3634539/files/best_weights_ep266.npz?download=1',
         '5dd5cf8f2ce70f55a59f60a616c77599',
+    ),
+    'pretrained_weights_peak_regression_part1_v2.npz': (
+        'https://zenodo.org/records/3239216/files/best_weights_ep62.npz?download=1',
+        'f5a9640e5f771d323ca745268ffb3c27',
+    ),
+    'pretrained_weights_peak_regression_part2_v2.npz': (
+        'https://zenodo.org/records/3239220/files/best_weights_ep130.npz?download=1',
+        'cceabf5a81dace38e46458b3d20a862c',
+    ),
+    'pretrained_weights_peak_regression_part3_v2.npz': (
+        'https://zenodo.org/records/3239221/files/best_weights_ep91.npz?download=1',
+        'b84af54276d0d9dcb5e749497e314657',
+    ),
+    'pretrained_weights_peak_regression_part4_v2.npz': (
+        'https://zenodo.org/records/3239222/files/best_weights_ep148.npz?download=1',
+        'be48365a999a44b51e77bca0a78261a1',
     ),
 }
 N_ATTEMPTS = 5
