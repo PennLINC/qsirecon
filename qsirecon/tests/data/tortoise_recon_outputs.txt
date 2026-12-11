@@ -30,6 +30,12 @@ derivatives/qsirecon-TORTOISE/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model
 derivatives/qsirecon-TORTOISE/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model-tensor_param-ad_dwimap.nii.gz
 derivatives/qsirecon-TORTOISE/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model-tensor_param-am_dwimap.json
 derivatives/qsirecon-TORTOISE/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model-tensor_param-am_dwimap.nii.gz
+derivatives/qsirecon-TORTOISE/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model-tensor_param-dec_dwimap.json
+derivatives/qsirecon-TORTOISE/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model-tensor_param-dec_dwimap.nii.gz
+derivatives/qsirecon-TORTOISE/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model-tensor_param-eval_dwimap.json
+derivatives/qsirecon-TORTOISE/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model-tensor_param-eval_dwimap.nii.gz
+derivatives/qsirecon-TORTOISE/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model-tensor_param-evec_dwimap.json
+derivatives/qsirecon-TORTOISE/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model-tensor_param-evec_dwimap.nii.gz
 derivatives/qsirecon-TORTOISE/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model-tensor_param-fa_dwimap.json
 derivatives/qsirecon-TORTOISE/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model-tensor_param-fa_dwimap.nii.gz
 derivatives/qsirecon-TORTOISE/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model-tensor_param-li_dwimap.json
@@ -38,6 +44,8 @@ derivatives/qsirecon-TORTOISE/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model
 derivatives/qsirecon-TORTOISE/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model-tensor_param-md_dwimap.nii.gz
 derivatives/qsirecon-TORTOISE/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model-tensor_param-rd_dwimap.json
 derivatives/qsirecon-TORTOISE/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model-tensor_param-rd_dwimap.nii.gz
+derivatives/qsirecon-TORTOISE/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model-tensor_param-tensor_dwimap.json
+derivatives/qsirecon-TORTOISE/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model-tensor_param-tensor_dwimap.nii.gz
 logs
 logs/CITATION.bib
 logs/CITATION.html

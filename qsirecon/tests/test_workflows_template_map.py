@@ -160,39 +160,36 @@ def test_template_mapper_skips_multi_volume_images(tmp_path, monkeypatch, warped
     assert '(3, 4, 5, 22)' in warnings[0]
 
 
-def test_template_mapper_skips_tensor_components(tmp_path, warped):
-    """DSI Studio's tensor components are skipped, and its other tensor maps are still mapped.
-
-    Each component is a 3D image, but warping them separately does not rotate the tensor.
-    """
-    components = ['txx', 'txy', 'txz', 'tyy', 'tyz', 'tzz']
-    files = {}
-    for param in ['dti_fa', *components]:
+def test_template_mapper_skips_reorient_on_resample(tmp_path, warped):
+    """Maps flagged with reorient_on_resample are skipped by TemplateMapper."""
+    paths = {}
+    recon_scalars = []
+    for param, reorient in [('fa', False), ('txx', True)]:
         path = tmp_path / f'{param}.nii.gz'
         nb.Nifti1Image(np.ones((3, 4, 5), dtype=np.float32), np.eye(4)).to_filename(path)
-        files[f'{param}_file'] = str(path)
+        paths[param] = str(path)
+        entry = {'path': str(path), 'bids': {'model': 'tensor', 'param': param}}
+        if reorient:
+            entry['reorient_on_resample'] = True
+        recon_scalars.append(entry)
 
     transform = tmp_path / 'xfm.h5'
     transform.touch()
     work_dir = tmp_path / 'work'
     work_dir.mkdir()
 
-    dwi_file = tmp_path / DWI_FILE
-    dwi_file.touch()
-    scalars = DSIStudioReconScalars(
-        source_file=str(dwi_file),
-        qsirecon_suffix='DSIStudio',
-        **files,
-    )
-    scalar_info = scalars.run(cwd=str(work_dir)).outputs.scalar_info
-    assert len(scalar_info) == len(files)
-
     mapper = scalar_mapping.TemplateMapper(
-        recon_scalars=scalar_info,
-        template_reference_image=files['dti_fa_file'],
+        recon_scalars=recon_scalars,
+        template_reference_image=paths['fa'],
         to_template_transform=str(transform),
         template_space='MNI152NLin2009cAsym',
     )
     mapper.run(cwd=str(work_dir))
 
-    assert warped == [files['dti_fa_file']]
+    assert warped == [paths['fa']]
+
+
+def test_dsistudio_recon_scalars_excludes_tensor_components():
+    """DSI Studio tensor components (txx..tzz) are excluded from DSIStudioReconScalars."""
+    for component in ('txx', 'txy', 'txz', 'tyy', 'tyz', 'tzz'):
+        assert f'{component}_file' not in DSIStudioReconScalars.scalar_metadata

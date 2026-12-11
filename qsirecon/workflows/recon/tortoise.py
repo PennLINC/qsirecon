@@ -12,6 +12,8 @@ from niworkflows.engine.workflows import LiterateWorkflow as Workflow
 
 from qsirecon.interfaces.tortoise import (
     ComputeADMap,
+    ComputeDECMap,
+    ComputeEigVecImage,
     ComputeFAMap,
     ComputeLIMap,
     ComputeMAPMRI_NG,
@@ -88,9 +90,11 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
             fields=[
                 # Tensor fit and derivatives
                 'dt_image',
+                'dec_image',
                 'fa_image',
                 'ad_image',
                 'eigvec_image',
+                'eval_image',
                 'gm_odf',
                 'gm_txt',
                 'csf_odf',
@@ -158,6 +162,8 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
         workflow.__desc__ += build_documentation(compute_dt_ad) + ' '
         compute_dt_li = pe.Node(ComputeLIMap(), name='compute_dt_li')
         workflow.__desc__ += build_documentation(compute_dt_li) + ' '
+        compute_dt_dec = pe.Node(ComputeDECMap(), name='compute_dt_dec')
+        compute_dt_eigvec = pe.Node(ComputeEigVecImage(), name='compute_dt_eigvec')
         compute_md = pe.Node(ComputeMDMap(), name='compute_md')
         workflow.__desc__ += (
             '\n\nTORTOISE does not compute a mean diffusivity. '
@@ -181,6 +187,17 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
             (estimate_tensor, compute_dt_li, [
                 ('dt_file', 'in_file'),
                 ('am_file', 'am_file')]),
+            (estimate_tensor, compute_dt_dec, [
+                ('dt_file', 'in_file'),
+                ('am_file', 'am_file')]),
+            (estimate_tensor, compute_dt_eigvec, [
+                ('dt_file', 'in_file')]),
+            (estimate_tensor, outputnode, [('dt_file', 'dt_image')]),
+            (compute_dt_dec, outputnode, [('dec_file', 'dec_image')]),
+            (compute_dt_eigvec, outputnode, [
+                ('evec_file', 'eigvec_image'),
+                ('eval_file', 'eval_image'),
+            ]),
             (estimate_tensor, recon_scalars, [('am_file', 'am_file')]),
             (compute_dt_fa, recon_scalars, [('fa_file', 'fa_file')]),
             (compute_dt_rd, recon_scalars, [('rd_file', 'rd_file')]),
@@ -276,6 +293,59 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
         ])  # fmt:skip
 
     if qsirecon_suffix:
+        if tensor_opts:
+            # Non-scalar tensor outputs (4D / RGB) are saved directly via
+            # DerivativesDataSink so they are excluded from recon_scalars,
+            # ScalarReport, and downstream scalar mapping (bundles/atlases/templates).
+            tensor_datasinks = [
+                (
+                    'dt_tensor',
+                    estimate_tensor,
+                    'dt_file',
+                    'tensor',
+                    'Diffusion tensor (6 components: Dxx, Dyy, Dzz, Dxy, Dxz, Dyz) '
+                    'from a TORTOISE tensor fit',
+                ),
+                (
+                    'dt_dec',
+                    compute_dt_dec,
+                    'dec_file',
+                    'dec',
+                    'Directionally encoded color (DEC) map from a TORTOISE tensor fit',
+                ),
+                (
+                    'dt_evec',
+                    compute_dt_eigvec,
+                    'evec_file',
+                    'evec',
+                    'Diffusion tensor eigenvectors (9 volumes: e1, e2, e3) '
+                    'from a TORTOISE tensor fit',
+                ),
+                (
+                    'dt_eval',
+                    compute_dt_eigvec,
+                    'eval_file',
+                    'eval',
+                    'Diffusion tensor eigenvalues (3 volumes) from a TORTOISE tensor fit',
+                ),
+            ]
+            for ds_suffix, src_node, src_field, param, desc in tensor_datasinks:
+                ds_node = pe.Node(
+                    DerivativesDataSink(
+                        dismiss_entities=['desc'],
+                        datatype='dwi',
+                        suffix='dwimap',
+                        extension='nii.gz',
+                        compress=True,
+                        model='tensor',
+                        param=param,
+                        meta_dict={'Description': desc},
+                    ),
+                    name=f'ds_{ds_suffix}',
+                    run_without_submitting=True,
+                )
+                workflow.connect([(src_node, ds_node, [(src_field, 'in_file')])])
+
         scalar_output_wf = init_scalar_output_wf()
         workflow.connect([
             (inputnode, scalar_output_wf, [('dwi_file', 'inputnode.source_file')]),

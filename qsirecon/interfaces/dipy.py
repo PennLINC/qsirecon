@@ -786,6 +786,9 @@ class _KurtosisReconstructionInputSpec(DipyReconInputSpec):
 
 class _KurtosisReconstructionOutputSpec(DipyReconOutputSpec):
     tensor = File()
+    evecs = File()
+    evals = File()
+    kt = File()
     ad = File()
     ak = File()
     colorFA = File()
@@ -821,6 +824,34 @@ class KurtosisReconstruction(DipyReconInterface):
         )
         tensor_img.to_filename(output_tensor_file)
         self._results['tensor'] = output_tensor_file
+
+        # Save eigenvectors (reshaped to 4D: e1x, e1y, e1z, e2x, e2y, e2z, e3x, e3y, e3z),
+        # eigenvalues (4D: 3 volumes), and kurtosis tensor (4D: 15 components).
+        evecs_data = np.nan_to_num(
+            np.moveaxis(dkifit.evecs, -1, -2)
+            .reshape(dkifit.evecs.shape[:-2] + (9,))
+            .astype('float32'),
+            0,
+        )
+        output_evecs_file = fname_presuffix(
+            self.inputs.dwi_file, suffix='DKIevecs', newpath=runtime.cwd, use_ext=True
+        )
+        nb.Nifti1Image(evecs_data, dwi_img.affine).to_filename(output_evecs_file)
+        self._results['evecs'] = output_evecs_file
+
+        evals_data = np.nan_to_num(dkifit.evals.astype('float32'), 0)
+        output_evals_file = fname_presuffix(
+            self.inputs.dwi_file, suffix='DKIevals', newpath=runtime.cwd, use_ext=True
+        )
+        nb.Nifti1Image(evals_data, dwi_img.affine).to_filename(output_evals_file)
+        self._results['evals'] = output_evals_file
+
+        kt_data = np.nan_to_num(dkifit.kt.astype('float32'), 0)
+        output_kt_file = fname_presuffix(
+            self.inputs.dwi_file, suffix='DKIkt', newpath=runtime.cwd, use_ext=True
+        )
+        nb.Nifti1Image(kt_data, dwi_img.affine).to_filename(output_kt_file)
+        self._results['kt'] = output_kt_file
 
         # FA MD RD and AD
         metric_attrs = {

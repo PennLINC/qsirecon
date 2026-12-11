@@ -703,6 +703,9 @@ def init_dipy_dki_recon_wf(inputs_dict, name='dipy_dki_recon', qsirecon_suffix='
             fields=[
                 'tensor',
                 'colorFA',
+                'evecs',
+                'evals',
+                'kt',
                 'ad',
                 'ak',
                 'fa',
@@ -763,6 +766,9 @@ def init_dipy_dki_recon_wf(inputs_dict, name='dipy_dki_recon', qsirecon_suffix='
             ('ad', 'ad'),
             ('ak', 'ak'),
             ('colorFA', 'colorFA'),
+            ('evecs', 'evecs'),
+            ('evals', 'evals'),
+            ('kt', 'kt'),
             ('fa', 'fa'),
             ('kfa', 'kfa'),
             ('linearity', 'linearity'),
@@ -889,6 +895,65 @@ def init_dipy_dki_recon_wf(inputs_dict, name='dipy_dki_recon', qsirecon_suffix='
 
     if qsirecon_suffix:
         external_format_datasinks(qsirecon_suffix, params, workflow)
+
+        # Non-scalar tensor outputs (4D / RGB) are saved directly via
+        # DerivativesDataSink so they are excluded from recon_scalars,
+        # ScalarReport, and downstream scalar mapping (bundles/atlases/templates).
+        dki_model_meta = {
+            'Description': 'Diffusion Kurtosis Imaging (DKI)',
+            'URL': 'https://pubmed.ncbi.nlm.nih.gov/34349631/',
+        }
+        dki_tensor_datasinks = [
+            (
+                'dki_tensor',
+                'tensor',
+                'tensor',
+                'Diffusion tensor (lower triangular symmetric matrix) from a DKI fit',
+            ),
+            (
+                'dki_dec',
+                'colorFA',
+                'dec',
+                'Directionally encoded color FA map from a DKI fit',
+            ),
+            (
+                'dki_evec',
+                'evecs',
+                'evec',
+                'Diffusion tensor eigenvectors (9 volumes: e1, e2, e3) from a DKI fit',
+            ),
+            (
+                'dki_eval',
+                'evals',
+                'eval',
+                'Diffusion tensor eigenvalues (3 volumes) from a DKI fit',
+            ),
+            (
+                'dki_kt',
+                'kt',
+                'kt',
+                'Kurtosis tensor (15 independent components) from a DKI fit',
+            ),
+        ]
+        for ds_suffix, src_field, param, desc in dki_tensor_datasinks:
+            ds_node = pe.Node(
+                DerivativesDataSink(
+                    dismiss_entities=['desc'],
+                    datatype='dwi',
+                    suffix='dwimap',
+                    extension='nii.gz',
+                    compress=True,
+                    model='dki',
+                    param=param,
+                    meta_dict={
+                        'Description': desc,
+                        'Model': dki_model_meta,
+                    },
+                ),
+                name=f'ds_{ds_suffix}',
+                run_without_submitting=True,
+            )
+            workflow.connect([(outputnode, ds_node, [(src_field, 'in_file')])])
 
         scalar_output_wf = init_scalar_output_wf()
         workflow.connect([

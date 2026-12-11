@@ -682,12 +682,6 @@ def init_dsi_studio_export_wf(
     scalar_names = [
         'qa',
         'dti_fa',
-        'txx',
-        'txy',
-        'txz',
-        'tyy',
-        'tyz',
-        'tzz',
         'rd1',
         'rd2',
         'ha',
@@ -704,33 +698,65 @@ def init_dsi_studio_export_wf(
             'nrdi04L',
             'nrdi06L',
         ]
+    tensor_names = [
+        'txx',
+        'txy',
+        'txz',
+        'tyy',
+        'tyz',
+        'tzz',
+    ]
+    export_names = scalar_names + tensor_names
 
     outputnode = pe.Node(
         niu.IdentityInterface(
-            fields=[name + '_file' for name in scalar_names] + ['recon_scalars']
+            fields=[name + '_file' for name in export_names] + ['recon_scalars']
         ),
         name='outputnode',
     )
 
-    export = pe.Node(DSIStudioExport(to_export=','.join(scalar_names)), name='export')
+    export = pe.Node(DSIStudioExport(to_export=','.join(export_names)), name='export')
     recon_scalars = pe.Node(
         DSIStudioReconScalars(qsirecon_suffix=qsirecon_suffix),
         name='recon_scalars',
         n_procs=1,
     )
     fixhdr_nodes = {}
-    for scalar_name in scalar_names:
-        output_name = scalar_name + '_file'
-        fixhdr_nodes[scalar_name] = pe.Node(FixDSIStudioExportHeader(), name='fix_' + scalar_name)
+    for export_name in export_names:
+        output_name = export_name + '_file'
+        fixhdr_nodes[export_name] = pe.Node(FixDSIStudioExportHeader(), name='fix_' + export_name)
         connections = [
-            (export, fixhdr_nodes[scalar_name], [(output_name, 'dsi_studio_nifti')]),
-            (inputnode, fixhdr_nodes[scalar_name], [('dwi_file', 'correct_header_nifti')]),
-            (fixhdr_nodes[scalar_name], outputnode, [('out_file', output_name)]),
-            (fixhdr_nodes[scalar_name], recon_scalars, [('out_file', output_name)]),
+            (export, fixhdr_nodes[export_name], [(output_name, 'dsi_studio_nifti')]),
+            (inputnode, fixhdr_nodes[export_name], [('dwi_file', 'correct_header_nifti')]),
+            (fixhdr_nodes[export_name], outputnode, [('out_file', output_name)]),
         ]
+        if export_name in scalar_names:
+            connections.append(
+                (fixhdr_nodes[export_name], recon_scalars, [('out_file', output_name)])
+            )
         workflow.connect(connections)  # fmt:skip
 
     if qsirecon_suffix:
+        # Tensor components are saved directly via DerivativesDataSink so they
+        # are excluded from recon_scalars, ScalarReport, and downstream scalar
+        # mapping (bundles/atlases/templates).
+        for tensor_name in tensor_names:
+            ds_tensor = pe.Node(
+                DerivativesDataSink(
+                    dismiss_entities=['desc'],
+                    datatype='dwi',
+                    suffix='dwimap',
+                    extension='nii.gz',
+                    compress=True,
+                    model='tensor',
+                    param=tensor_name,
+                    meta_dict={'Description': f'Tensor fit {tensor_name}'},
+                ),
+                name=f'ds_tensor_{tensor_name}',
+                run_without_submitting=True,
+            )
+            workflow.connect([(fixhdr_nodes[tensor_name], ds_tensor, [('out_file', 'in_file')])])
+
         scalar_output_wf = init_scalar_output_wf()
         workflow.connect([
             (inputnode, scalar_output_wf, [('dwi_file', 'inputnode.source_file')]),

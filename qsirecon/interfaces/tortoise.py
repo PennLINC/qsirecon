@@ -292,6 +292,56 @@ class ComputeLIMap(_TensorMapCmdline):
     _suffix_map = {'li_file': '_LI'}
 
 
+class _ComputeDECMapInputSpec(TORTOISEInputSpec):
+    in_file = File(
+        exists=True,
+        mandatory=True,
+        argstr='--input_tensor %s',
+        copyfile=True,
+        desc='Full path to the input tensor NIFTI image.',
+    )
+    am_file = File(exists=True, copyfile=False)
+    use_fa = traits.Bool(
+        argstr='--useFA %d',
+        desc='Use FA instead of lattice index.',
+    )
+
+
+class _ComputeDECMapOutputSpec(TraitedSpec):
+    dec_file = File(exists=True)
+
+
+class ComputeDECMap(_TensorMapCmdline):
+    input_spec = _ComputeDECMapInputSpec
+    output_spec = _ComputeDECMapOutputSpec
+    _cmd = 'ComputeDECMap'
+    _suffix_map = {'dec_file': '_DEC'}
+
+
+class _ComputeEigVecImageInputSpec(TORTOISEInputSpec):
+    in_file = File(
+        exists=True,
+        mandatory=True,
+        argstr='%s',
+        position=1,
+        copyfile=True,
+        desc='Full path to the input tensor NIFTI image.',
+    )
+
+
+class _ComputeEigVecImageOutputSpec(TraitedSpec):
+    evec_file = File(exists=True)
+    eval_file = File(exists=True)
+
+
+class ComputeEigVecImage(TORTOISEReconCommandLine):
+    input_spec = _ComputeEigVecImageInputSpec
+    output_spec = _ComputeEigVecImageOutputSpec
+    _cmd = 'ComputeEigVecImage'
+    _suffix_map = {'evec_file': '_EVEC', 'eval_file': '_EVAL'}
+    _link_me = []
+
+
 class _EstimateMAPMRIInputSpec(_TORTOISEEstimatorInputSpec):
     dt_file = File(
         exists=True, argstr='--dti %s', requires=['a0_file'], desc='DTI image computed externally'
