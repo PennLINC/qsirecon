@@ -288,7 +288,7 @@ class TractSeg(SimpleInterface):
                     part_seg = run_tractseg(
                         data,
                         output_type,
-                        part=part,
+                        peak_regression_part=part,
                         tract_segmentations_path=seg_dir,
                         nr_cpus=self.inputs.nr_cpus,
                         tract_definition=tract_definition,
@@ -481,14 +481,15 @@ class TractSegTracking(SimpleInterface):
                     bundle,
                     self.inputs.peaks_file,
                     tmp_dir,
+                    tracking_on_FODs=False,
+                    tracking_software=tracking_software,
+                    tracking_algorithm=tracking_algorithm,
                     filter_by_endpoints=self.inputs.filter_by_endpoints,
                     output_format='tck',
                     nr_fibers=self.inputs.nr_fibers,
                     nr_cpus=self.inputs.nr_cpus,
                     tracking_folder=tracking_folder,
                     dilation=self.inputs.tracking_dilation,
-                    tracking_algorithm=tracking_algorithm,
-                    tracking_software=tracking_software,
                 )
                 src_tck = op.join(tmp_dir, tracking_folder, f'{bundle}.tck')
                 if not op.exists(src_tck) or not _has_streamlines(src_tck):

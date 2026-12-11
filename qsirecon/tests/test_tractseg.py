@@ -341,7 +341,7 @@ def test_tractseg_tom_interface(tmp_path, monkeypatch):
         assert kwargs['peak_threshold'] == 0.3
         assert kwargs['TOM_dilation'] == 2
         assert op.exists(op.join(kwargs['tract_segmentations_path'], f'{bundles[0]}.nii.gz'))
-        parts_called.append(kwargs['part'])
+        parts_called.append(kwargs['peak_regression_part'])
         # 18 bundles * 3 peak components = 54 volumes per part
         return np.repeat(data[..., :3], 18, axis=3)
 
@@ -382,8 +382,26 @@ def test_tractseg_tracking_interface(tmp_path, monkeypatch):
 
     calls = []
 
-    def fake_track(bundle, input_file, output_dir, **kwargs):
-        calls.append((bundle, kwargs))
+    def fake_track(
+        bundle,
+        input_file,
+        output_dir,
+        tracking_on_FODs,
+        tracking_software,
+        tracking_algorithm,
+        **kwargs,
+    ):
+        assert tracking_on_FODs is False
+        calls.append(
+            (
+                bundle,
+                {
+                    'tracking_software': tracking_software,
+                    'tracking_algorithm': tracking_algorithm,
+                    **kwargs,
+                },
+            )
+        )
         assert op.exists(op.join(output_dir, 'bundle_segmentations', f'{bundle}.nii.gz'))
         assert op.exists(op.join(output_dir, 'endings_segmentations', f'{bundle}_b.nii.gz'))
         assert op.exists(op.join(output_dir, 'endings_segmentations', f'{bundle}_e.nii.gz'))
