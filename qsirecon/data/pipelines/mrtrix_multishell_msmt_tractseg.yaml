@@ -1,6 +1,7 @@
 anatomical: []
-description: Segment white matter bundles and their end regions with TractSeg, using the peaks
-    of multi-shell multi-tissue CSD FODs
+description: Segment white matter bundles, estimate tract orientation maps (TOMs), and perform
+    bundle-specific tractography with TractSeg, using the peaks of multi-shell multi-tissue
+    CSD FODs
 name: mrtrix_multishell_msmt_tractseg
 nodes:
 -   action: csd
@@ -27,8 +28,12 @@ nodes:
         output_types:
         - tract_segmentation
         - endings_segmentation
+        - TOM
         tract_definition: TractQuerier+
         get_probabilities: false
+        do_tracking: true
+        tracking_algorithm: prob
+        nr_fibers: 2000
     qsirecon_suffix: TractSeg
     software: TractSeg
 space: T1w
