@@ -54,6 +54,30 @@ def _check_repeats(nodelist):
         raise Exception
 
 
+def _check_tractseg_inputs(workflow_spec):
+    """Make sure every TractSeg node gets white matter FODs from an MRtrix3 csd node.
+
+    Other upstream nodes, and csd nodes that only estimate response functions,
+    never fill in ``fod_sh_mif``, so the TractSeg node would fail mid-run.
+    """
+    nodes = {node_spec.get('name'): node_spec for node_spec in workflow_spec['nodes']}
+    for node_spec in workflow_spec['nodes']:
+        if node_spec.get('software') != 'TractSeg':
+            continue
+
+        upstream = nodes.get(node_spec.get('input', 'qsirecon'))
+        if (
+            upstream is None
+            or upstream.get('software') != 'MRTrix3'
+            or upstream.get('action') != 'csd'
+            or not upstream.get('parameters', {}).get('fod')
+        ):
+            raise ValueError(
+                f'TractSeg node "{node_spec.get("name")}" needs white matter FODs, so its '
+                '"input" must be an MRtrix3 "csd" node with "fod" parameters.'
+            )
+
+
 def _check_bundle_map_input(workflow, node_spec):
     """Raise an error if a bundle_map node's input does not provide streamlines for each bundle.
 
@@ -100,6 +124,7 @@ def init_dwi_recon_workflow(
     )
     # We don't want to modify the original workflow spec
     workflow_spec = deepcopy(workflow_spec)
+    _check_tractseg_inputs(workflow_spec)
     # Read nodes from workflow spec, make sure we can implement them
     nodes_to_add = []
     workflow_metadata_nodes = {}
@@ -360,6 +385,12 @@ def workflow_from_spec(inputs_dict, node_spec):
     elif software == 'TORTOISE':
         if node_spec['action'] == 'estimate':
             return init_tortoise_estimator_wf(**kwargs)
+
+    elif software == 'TractSeg':
+        if node_spec['action'] == 'tract_segmentation':
+            from .tractseg import init_tractseg_wf
+
+            return init_tractseg_wf(**kwargs)
 
     # qsirecon operations
     else:

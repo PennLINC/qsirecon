@@ -45,6 +45,11 @@ dependencies = [
     "sentry_sdk",
     "SimpleITK",
     "svgutils <= 0.3.4",
+    # TractSeg does not declare PyTorch. The pixi environments take the CPU-only build from
+    # PyTorch's index (see tool.pixi.pypi-dependencies); a plain pip install pulls the much
+    # larger CUDA build from PyPI.
+    "torch",
+    "TractSeg == 2.10",
     "transforms3d",
 ]
 dynamic = ["version"]
@@ -147,6 +152,12 @@ qsirecon = { path = ".", editable = true, extras = ["mpat"] }
 
 [tool.pixi.feature.production.pypi-dependencies]
 qsirecon = { path = ".", editable = false, extras = ["mpat"] }
+
+# CPU-only PyTorch for TractSeg, from PyTorch's own index: PyPI's Linux build bundles CUDA,
+# which would add about 3.5 GB to the image. conda-forge's CPU builds are no alternative:
+# the MKL build switches the whole environment's BLAS to MKL, and the generic one needs nomkl.
+[tool.pixi.pypi-dependencies]
+torch = { version = ">=2.10", index = "https://download.pytorch.org/whl/cpu" }
 
 [tool.pixi.tasks]
 
@@ -305,6 +316,7 @@ markers = [
     "chen_autotrack: test 29",
     "abcd_rsi: test 30",
     "mpat_recon: test 32",
+    "tractseg_recon: test 33",
 ]
 env = [
     "RUNNING_PYTEST = 1",

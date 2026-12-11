@@ -1,0 +1,34 @@
+anatomical: []
+description: Segment white matter bundles and their end regions with TractSeg, using the peaks
+    of multi-shell multi-tissue CSD FODs
+name: mrtrix_multishell_msmt_tractseg
+nodes:
+-   action: csd
+    input: qsirecon
+    name: msmt_csd
+    parameters:
+        fod:
+            algorithm: msmt_csd
+            max_sh:
+            - 8
+            - 8
+            - 8
+        # TractSeg's own peaks come from msmt_csd FODs without mtnormalise
+        mtnormalize: false
+        response:
+            algorithm: dhollander
+    # Not MRtrix3_act-None: these FODs are not mtnormalized, unlike the ones the other specs write
+    qsirecon_suffix: TractSeg
+    software: MRTrix3
+-   action: tract_segmentation
+    input: msmt_csd
+    name: tractseg
+    parameters:
+        output_types:
+        - tract_segmentation
+        - endings_segmentation
+        tract_definition: TractQuerier+
+        get_probabilities: false
+    qsirecon_suffix: TractSeg
+    software: TractSeg
+space: T1w

@@ -212,6 +212,67 @@ PyAFQ Outputs
 +------------------------+-------------------------------------------+
 
 
+.. _mrtrix_multishell_msmt_tractseg:
+
+``mrtrix_multishell_msmt_tractseg``
+===================================
+
+This workflow segments 72 white matter bundles, and the start and end regions of each bundle,
+with TractSeg :footcite:p:`tractseg,tractseg_endings`.
+TractSeg runs pretrained convolutional neural networks on the three largest peaks of the white
+matter FODs in each voxel.
+The FODs come from multi-shell multi-tissue CSD with ``dhollander`` response functions,
+as in TractSeg's own pipeline, and are not intensity-normalized with ``mtnormalise``.
+The FODs are written to ``qsirecon-TractSeg``, along with TractSeg's outputs.
+
+TractSeg runs on the CPU.
+Segmenting bundles takes about 5 GB of memory, and segmenting bundle ends about 9 GB,
+whatever the size of the data.
+TractSeg's networks were trained on Human Connectome Project data at 1.25 mm resolution.
+TractSeg's authors note that the anterior commissure and fornix are often incomplete
+in other data.
+TractSeg needs images whose voxel axes run left-right, posterior-anterior and
+inferior-superior, as QSIPrep's outputs do. It does not need the brain to be in MNI space,
+but images more than about 23 degrees oblique are rejected, because TractSeg's networks
+were not trained on larger rotations.
+
+The ``TractSeg`` node accepts these parameters:
+
+``output_types``
+  ``tract_segmentation`` (bundle masks), ``endings_segmentation`` (masks of the two ends of each
+  bundle), or both (the default).
+``tract_definition``
+  ``TractQuerier+`` (the default) or ``xtract`` :footcite:p:`xtract`.
+  ``xtract`` only works with ``tract_segmentation``.
+``get_probabilities``
+  Write probability maps (``_probseg``) instead of binary masks (``_mask``).
+  TractSeg does not postprocess probability maps. Default: ``false``.
+
+TractSeg downloads its pretrained weights from Zenodo the first time it needs them,
+into the directory in ``$TRACTSEG_WEIGHTS_DIR`` (``~/.tractseg`` if it is unset).
+The QSIRecon container image ships the weights these outputs need.
+
+TractSeg Outputs
+----------------
+
+These files are located in the ``dwi/`` directories of ``qsirecon-TractSeg``.
+Each segmentation has one volume per bundle (or bundle end).
+Its JSON sidecar lists the volumes in order in ``BundleNames``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 20
+
+   * - File Name
+     - Description
+   * - ``*_model-tractseg_param-peaks_dwimap.nii.gz``
+     - The three largest FOD peaks in each voxel
+   * - ``*_model-tractseg_bundles-tractquerier_param-tracts_mask.nii.gz``
+     - Bundle masks (``bundles-xtract`` with the XTRACT definitions)
+   * - ``*_model-tractseg_bundles-tractquerier_param-endings_mask.nii.gz``
+     - Bundle end masks
+
+
 .. _mpat_tractography:
 
 ``mpat_tractography``
@@ -867,6 +928,8 @@ the model-fitting workflows and which sampling schemes work with them.
 |:ref:`mrtrix_multishell_msmt_noACT`             |     Yes     |    No      |      No         |
 +------------------------------------------------+-------------+------------+-----------------+
 |:ref:`mrtrix_multishell_msmt_pyafq_tractometry` |     Yes     |    No      |      Yes        |
++------------------------------------------------+-------------+------------+-----------------+
+|:ref:`mrtrix_multishell_msmt_tractseg`          |     Yes     |    No      |      No         |
 +------------------------------------------------+-------------+------------+-----------------+
 |:ref:`mrtrix_singleshell_ss3t_ACT-hsvs`         |     No      |    No      |      Yes        |
 +------------------------------------------------+-------------+------------+-----------------+

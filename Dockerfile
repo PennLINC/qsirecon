@@ -42,6 +42,13 @@ RUN uv pip install --system templateflow
 COPY scripts/fetch_templates.py fetch_templates.py
 RUN python fetch_templates.py
 
+#
+# Pre-fetch the TractSeg weights, so neither CI nor users download them from Zenodo at run time
+#
+FROM ghcr.io/astral-sh/uv:python3.12-alpine AS tractseg_cache
+COPY scripts/fetch_tractseg_weights.py fetch_tractseg_weights.py
+RUN python fetch_tractseg_weights.py --weights-dir /tractseg
+
 FROM ${BASE_IMAGE} AS base
 WORKDIR /home/qsirecon
 ENV HOME="/home/qsirecon"
@@ -50,8 +57,11 @@ ENV HOME="/home/qsirecon"
 ENV QSIRECON_AMICO_HOME="/home/qsirecon/.dipy"
 # Pinned so pyAFQ finds its cached templates when the container runs with another HOME.
 ENV AFQ_HOME="/home/qsirecon/AFQ_data"
+# Where TractSeg looks for its pretrained weights, whatever HOME is
+ENV TRACTSEG_WEIGHTS_DIR="/home/qsirecon/.tractseg"
 
 COPY --link --from=templates /templateflow /home/qsirecon/.cache/templateflow
+COPY --link --from=tractseg_cache /tractseg /home/qsirecon/.tractseg
 RUN chmod -R go=u $HOME
 
 WORKDIR /tmp

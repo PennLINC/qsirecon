@@ -736,6 +736,39 @@ def test_mpat_recon(data_dir, output_dir, working_dir):
 
 
 @pytest.mark.integration
+@pytest.mark.tractseg_recon
+def test_tractseg_recon(data_dir, output_dir, working_dir):
+    """Reconstruction workflow tests
+
+    This tests the following features:
+    - TractSeg bundle and bundle end segmentation on MRtrix3 msmt_csd peaks, on the CPU,
+      with the weights cached in the image
+
+    Inputs
+    ------
+    - qsiprep multi shell results
+    """
+    TEST_NAME = 'tractseg_recon'
+
+    dataset_dir = download_test_data('multishell_output', data_dir)
+    # XXX: Having to modify dataset_dirs is suboptimal.
+    dataset_dir = os.path.join(dataset_dir, 'multishell_output', 'qsiprep')
+    out_dir = os.path.join(output_dir, TEST_NAME)
+    work_dir = os.path.join(working_dir, TEST_NAME)
+
+    parameters = [
+        dataset_dir,
+        out_dir,
+        'participant',
+        f'-w={work_dir}',
+        '--sloppy',
+        '--recon-spec=mrtrix_multishell_msmt_tractseg',
+    ]
+
+    _run_and_generate(TEST_NAME, parameters, test_main=False)
+
+
+@pytest.mark.integration
 @pytest.mark.mrtrix3_recon
 def test_mrtrix3_recon(data_dir, output_dir, working_dir):
     """Reconstruction workflow tests
