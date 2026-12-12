@@ -240,7 +240,12 @@ class TractSeg(SimpleInterface):
     def _run_interface(self, runtime):
         # TractSeg imports PyTorch, so import it only when it runs
         from tractseg.libs import direction_merger, img_utils
+        from tractseg.libs.system_config import SystemConfig
         from tractseg.python_api import run_tractseg
+
+        # TractSeg 2.10 hardcodes SystemConfig.TRACT_SEG_HOME (~/.tractseg) instead of
+        # SystemConfig.WEIGHTS_DIR ($TRACTSEG_WEIGHTS_DIR) when loading TOM weights.
+        SystemConfig.TRACT_SEG_HOME = SystemConfig.WEIGHTS_DIR
 
         output_type = self.inputs.output_type
         tract_definition = self.inputs.tract_definition
