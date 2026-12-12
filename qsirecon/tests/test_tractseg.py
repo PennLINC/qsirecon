@@ -584,6 +584,8 @@ def test_tractseg_tracking_det_and_bundles(tmp_path, monkeypatch):
 
 def test_tractseg_tracking_skips_empty_mask(tmp_path, monkeypatch):
     """Prob tracking skips bundles whose mask is empty."""
+    from nipype.interfaces.base import isdefined
+
     peaks_file = tmp_path / 'peaks.nii.gz'
     seg_file = tmp_path / 'tracts.nii.gz'
     endings_file = tmp_path / 'endings.nii.gz'
@@ -603,8 +605,8 @@ def test_tractseg_tracking_skips_empty_mask(tmp_path, monkeypatch):
         endings_names=['AF_left_b', 'AF_left_e'],
         algorithm='prob',
     ).run()
-    assert result.outputs.tck_files == []
-    assert result.outputs.bundle_names == []
+    assert not isdefined(result.outputs.tck_files)
+    assert not isdefined(result.outputs.bundle_names)
 
 
 def test_tractseg_interface_error_guards(tmp_path):
