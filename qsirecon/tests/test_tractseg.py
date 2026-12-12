@@ -524,3 +524,116 @@ def test_predict_mean_of_3_directions(monkeypatch, probs):
         direction_merger.mean_fusion(0.5, merged, probs=probs),
         direction_merger.mean_fusion(0.5, expected, probs=probs),
     )
+
+
+def test_tractseg_tracking_det_and_bundles(tmp_path, monkeypatch):
+    """Det tracking splits 4D inputs, supports bundle subsetting, and skips empty bundles."""
+    import os
+
+    bundles = ['AF_left', 'AF_right']
+    endings = ['AF_left_b', 'AF_left_e', 'AF_right_b', 'AF_right_e']
+
+    peaks_file = tmp_path / 'peaks.nii.gz'
+    seg_file = tmp_path / 'tracts.nii.gz'
+    endings_file = tmp_path / 'endings.nii.gz'
+    tom_file = tmp_path / 'tom.nii.gz'
+    nb.Nifti1Image(np.zeros((4, 4, 4, 9), dtype=np.float32), LPS_AFFINE).to_filename(peaks_file)
+    nb.Nifti1Image(np.ones((4, 4, 4, 2), dtype=np.uint8), LPS_AFFINE).to_filename(seg_file)
+    nb.Nifti1Image(np.ones((4, 4, 4, 4), dtype=np.uint8), LPS_AFFINE).to_filename(endings_file)
+    nb.Nifti1Image(np.ones((4, 4, 4, 6), dtype=np.float32), LPS_AFFINE).to_filename(tom_file)
+
+    def fake_track(bundle, input_file, output_dir, **kwargs):
+        out_dir = op.join(output_dir, kwargs['tracking_folder'])
+        os.makedirs(out_dir, exist_ok=True)
+        streamlines = (
+            [np.array([[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]], dtype=np.float32)]
+            if bundle == 'AF_left'
+            else []
+        )
+        tgram = nb.streamlines.Tractogram(streamlines, affine_to_rasmm=np.eye(4))
+        nb.streamlines.save(tgram, op.join(out_dir, f'{bundle}.tck'))
+
+    monkeypatch.setattr('tractseg.libs.tracking.track', fake_track)
+    monkeypatch.chdir(tmp_path)
+
+    result = TractSegTracking(
+        peaks_file=str(peaks_file),
+        tract_segmentation_file=str(seg_file),
+        endings_segmentation_file=str(endings_file),
+        tom_file=str(tom_file),
+        bundle_names=bundles,
+        endings_names=endings,
+        algorithm='det',
+        bundles=['AF_left', 'AF_right'],
+        nr_fibers=100,
+    ).run()
+    assert result.outputs.bundle_names == 'AF_left'
+    assert result.outputs.tck_files.endswith('AF_left.tck')
+
+    with pytest.raises(ValueError, match='Unknown TractSeg bundle names'):
+        TractSegTracking(
+            peaks_file=str(peaks_file),
+            tract_segmentation_file=str(seg_file),
+            endings_segmentation_file=str(endings_file),
+            tom_file=str(tom_file),
+            bundle_names=bundles,
+            endings_names=endings,
+            bundles=['NOT_A_BUNDLE'],
+        ).run()
+
+
+def test_tractseg_tracking_skips_empty_mask(tmp_path, monkeypatch):
+    """Prob tracking skips bundles whose mask is empty."""
+    peaks_file = tmp_path / 'peaks.nii.gz'
+    seg_file = tmp_path / 'tracts.nii.gz'
+    endings_file = tmp_path / 'endings.nii.gz'
+    tom_file = tmp_path / 'tom.nii.gz'
+    nb.Nifti1Image(np.zeros((4, 4, 4, 9), dtype=np.float32), LPS_AFFINE).to_filename(peaks_file)
+    nb.Nifti1Image(np.zeros((4, 4, 4, 1), dtype=np.uint8), LPS_AFFINE).to_filename(seg_file)
+    nb.Nifti1Image(np.ones((4, 4, 4, 2), dtype=np.uint8), LPS_AFFINE).to_filename(endings_file)
+    nb.Nifti1Image(np.ones((4, 4, 4, 3), dtype=np.float32), LPS_AFFINE).to_filename(tom_file)
+
+    monkeypatch.chdir(tmp_path)
+    result = TractSegTracking(
+        peaks_file=str(peaks_file),
+        tract_segmentation_file=str(seg_file),
+        endings_segmentation_file=str(endings_file),
+        tom_file=str(tom_file),
+        bundle_names=['AF_left'],
+        endings_names=['AF_left_b', 'AF_left_e'],
+        algorithm='prob',
+    ).run()
+    assert result.outputs.tck_files == []
+    assert result.outputs.bundle_names == []
+
+
+def test_tractseg_interface_error_guards(tmp_path):
+    """TractSeg and _split_4d_to_dir raise ValueError on invalid inputs."""
+    from qsirecon.interfaces.tractseg import _split_4d_to_dir
+
+    peaks_file = tmp_path / 'peaks.nii.gz'
+    nb.Nifti1Image(np.zeros((4, 4, 4, 9), dtype=np.float32), LPS_AFFINE).to_filename(peaks_file)
+
+    with pytest.raises(ValueError, match='TractQuerier'):
+        TractSeg(
+            peaks_file=str(peaks_file),
+            output_type='TOM',
+            tract_definition='xtract',
+        ).run()
+
+    with pytest.raises(ValueError, match='tract_segmentation_file'):
+        TractSeg(peaks_file=str(peaks_file), output_type='TOM').run()
+
+    bad_img = tmp_path / 'bad.nii.gz'
+    nb.Nifti1Image(np.zeros((4, 4, 4, 2), dtype=np.uint8), LPS_AFFINE).to_filename(bad_img)
+    with pytest.raises(ValueError, match='Expected 4D image'):
+        _split_4d_to_dir(str(bad_img), ['AF_left'], str(tmp_path / 'out'))
+
+
+def test_tractseg_workflow_helpers():
+    """_check_params accepts string bundles and _format_list formats two-item lists."""
+    from qsirecon.workflows.recon.tractseg import _check_params, _format_list
+
+    parsed = _check_params({'bundles': 'AF_left'})
+    assert parsed['bundles'] == ['AF_left']
+    assert _format_list(['a', 'b']) == 'a and b'

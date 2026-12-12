@@ -228,3 +228,61 @@ def test_build_workflow_connects_source_file_to_tensor_datasinks(tmp_path, monke
     ]
     for fullname in expected_nodes:
         assert fullname in connected_to_dwi
+
+
+def test_kurtosis_reconstruction_saves_tensor_outputs(tmp_path, monkeypatch):
+    """KurtosisReconstruction writes 4D evecs (9), evals (3), and kt (15) NIfTIs."""
+    from types import SimpleNamespace
+
+    import nibabel as nb
+    import numpy as np
+
+    from qsirecon.interfaces.dipy import KurtosisReconstruction
+
+    shape = (3, 3, 3)
+    dwi_file = tmp_path / 'sub-01_dwi.nii.gz'
+    mask_file = tmp_path / 'sub-01_mask.nii.gz'
+    bval_file = tmp_path / 'sub-01_dwi.bval'
+    bvec_file = tmp_path / 'sub-01_dwi.bvec'
+    nb.Nifti1Image(np.ones((*shape, 4), dtype=np.float32), np.eye(4)).to_filename(dwi_file)
+    nb.Nifti1Image(np.ones(shape, dtype=np.uint8), np.eye(4)).to_filename(mask_file)
+    bval_file.write_text('0 1000 1000 2000\n')
+    bvec_file.write_text('0 1 0 0\n0 0 1 0\n0 0 0 1\n')
+
+    fake_fit = SimpleNamespace(
+        lower_triangular=lambda: np.ones((*shape, 6), dtype=np.float32),
+        evecs=np.ones((*shape, 3, 3), dtype=np.float32),
+        evals=np.ones((*shape, 3), dtype=np.float32),
+        kt=np.ones((*shape, 15), dtype=np.float32),
+        ad=np.ones(shape, dtype=np.float32),
+        color_fa=np.ones((*shape, 3), dtype=np.float32),
+        fa=np.ones(shape, dtype=np.float32),
+        kfa=np.ones(shape, dtype=np.float32),
+        linearity=np.ones(shape, dtype=np.float32),
+        md=np.ones(shape, dtype=np.float32),
+        planarity=np.ones(shape, dtype=np.float32),
+        rd=np.ones(shape, dtype=np.float32),
+        sphericity=np.ones(shape, dtype=np.float32),
+        mk=lambda min_kurtosis=0, max_kurtosis=3: np.ones(shape, dtype=np.float32),
+        ak=lambda min_kurtosis=0, max_kurtosis=3: np.ones(shape, dtype=np.float32),
+        rk=lambda min_kurtosis=0, max_kurtosis=3: np.ones(shape, dtype=np.float32),
+        mkt=lambda min_kurtosis=0, max_kurtosis=3: np.ones(shape, dtype=np.float32),
+    )
+    monkeypatch.setattr(
+        'qsirecon.interfaces.dipy.dki.DiffusionKurtosisModel',
+        lambda gtab: SimpleNamespace(fit=lambda data, mask=None: fake_fit),
+    )
+    monkeypatch.chdir(tmp_path)
+
+    res = KurtosisReconstruction(
+        dwi_file=str(dwi_file),
+        bval_file=str(bval_file),
+        bvec_file=str(bvec_file),
+        mask_file=str(mask_file),
+        write_fibgz=False,
+        write_mif=False,
+    ).run()
+
+    assert nb.load(res.outputs.evecs).shape == (*shape, 9)
+    assert nb.load(res.outputs.evals).shape == (*shape, 3)
+    assert nb.load(res.outputs.kt).shape == (*shape, 15)
