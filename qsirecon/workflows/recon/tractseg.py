@@ -44,7 +44,7 @@ OUTPUT_DESCRIPTIONS = {
     'endings_segmentation': (
         'the start and end regions of white matter bundles (@tractseg_endings)'
     ),
-    'TOM': 'tract orientation maps (TOMs; @tractseg_endings)',
+    'TOM': 'tract orientation maps (TOMs; @tractseg_tom)',
 }
 ALLOWED_PARAMS = {
     'output_types',

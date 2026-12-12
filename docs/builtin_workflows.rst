@@ -218,8 +218,8 @@ PyAFQ Outputs
 ===================================
 
 This workflow segments 72 white matter bundles, estimates the start and end regions of each
-bundle, computes tract orientation maps (TOMs), and performs bundle-specific tractography
-with TractSeg :footcite:p:`tractseg,tractseg_endings`.
+bundle, computes tract orientation maps (TOMs) :footcite:p:`tractseg_tom`, and performs
+bundle-specific tractography with TractSeg :footcite:p:`tractseg,tractseg_endings`.
 TractSeg runs pretrained convolutional neural networks on the three largest peaks of the white
 matter FODs in each voxel.
 The FODs come from multi-shell multi-tissue CSD with ``dhollander`` response functions,
@@ -237,6 +237,12 @@ TractSeg needs images whose voxel axes run left-right, posterior-anterior and
 inferior-superior, as QSIPrep's outputs do. It does not need the brain to be in MNI space,
 but images more than about 23 degrees oblique are rejected, because TractSeg's networks
 were not trained on larger rotations.
+TractSeg's TOM networks were trained without rotations, so TOMs (and the tractograms built on
+them) are most accurate when the brain is aligned with the voxel axes, as in QSIPrep's
+AC-PC-aligned outputs. They degrade gradually with rotation (rotating the grid by 6, 11, and
+23 degrees changed TOM directions by a median of 2, 3, and 4.5 degrees on QSIRecon's test
+data). Like TractSeg's own tracking, bundle-specific tracking requires isotropic voxels and is
+random (not seeded), so tractograms differ between runs.
 
 The ``TractSeg`` node accepts these parameters:
 

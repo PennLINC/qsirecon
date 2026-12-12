@@ -210,21 +210,21 @@ def test_build_workflow_connects_source_file_to_tensor_datasinks(tmp_path, monke
     }
 
     expected_nodes = [
-        'recon_wf.tortoise_dt.ds_dt_tensor',
-        'recon_wf.tortoise_dt.ds_dt_dec',
-        'recon_wf.tortoise_dt.ds_dt_evec',
-        'recon_wf.tortoise_dt.ds_dt_eval',
-        'recon_wf.dipy_dki.ds_dki_tensor',
-        'recon_wf.dipy_dki.ds_dki_dec',
-        'recon_wf.dipy_dki.ds_dki_evec',
-        'recon_wf.dipy_dki.ds_dki_eval',
-        'recon_wf.dipy_dki.ds_dki_kt',
-        'recon_wf.gqi_scalars.ds_tensor_txx',
-        'recon_wf.gqi_scalars.ds_tensor_txy',
-        'recon_wf.gqi_scalars.ds_tensor_txz',
-        'recon_wf.gqi_scalars.ds_tensor_tyy',
-        'recon_wf.gqi_scalars.ds_tensor_tyz',
-        'recon_wf.gqi_scalars.ds_tensor_tzz',
+        'tortoise_dt.ds_dt_tensor',
+        'tortoise_dt.ds_dt_dec',
+        'tortoise_dt.ds_dt_evec',
+        'tortoise_dt.ds_dt_eval',
+        'dipy_dki.ds_dki_tensor',
+        'dipy_dki.ds_dki_dec',
+        'dipy_dki.ds_dki_evec',
+        'dipy_dki.ds_dki_eval',
+        'dipy_dki.ds_dki_kt',
+        'gqi_scalars.ds_tensor_txx',
+        'gqi_scalars.ds_tensor_txy',
+        'gqi_scalars.ds_tensor_txz',
+        'gqi_scalars.ds_tensor_tyy',
+        'gqi_scalars.ds_tensor_tyz',
+        'gqi_scalars.ds_tensor_tzz',
     ]
     for fullname in expected_nodes:
         assert fullname in connected_to_dwi

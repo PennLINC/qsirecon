@@ -370,7 +370,7 @@ def test_tractseg_tom_interface(tmp_path, monkeypatch):
 
 
 def test_tractseg_tracking_interface(tmp_path, monkeypatch):
-    """TractSegTracking splits 4D inputs, runs tracking, and skips empty bundles."""
+    """TractSegTracking runs prob tracking in-memory with flipped affine and skips empty bundles."""
     bundles = ['AF_left', 'AF_right']
     endings = ['AF_left_b', 'AF_left_e', 'AF_right_b', 'AF_right_e']
 
@@ -385,41 +385,13 @@ def test_tractseg_tracking_interface(tmp_path, monkeypatch):
 
     calls = []
 
-    def fake_track(
-        bundle,
-        input_file,
-        output_dir,
-        tracking_on_FODs,
-        tracking_software,
-        tracking_algorithm,
-        **kwargs,
-    ):
-        assert tracking_on_FODs is False
-        calls.append(
-            (
-                bundle,
-                {
-                    'tracking_software': tracking_software,
-                    'tracking_algorithm': tracking_algorithm,
-                    **kwargs,
-                },
-            )
-        )
-        assert op.exists(op.join(output_dir, 'bundle_segmentations', f'{bundle}.nii.gz'))
-        assert op.exists(op.join(output_dir, 'endings_segmentations', f'{bundle}_b.nii.gz'))
-        assert op.exists(op.join(output_dir, 'endings_segmentations', f'{bundle}_e.nii.gz'))
-        assert op.exists(op.join(output_dir, 'TOM', f'{bundle}.nii.gz'))
-        out_dir = op.join(output_dir, kwargs['tracking_folder'])
-        os.makedirs(out_dir, exist_ok=True)
-        streamlines = (
-            [np.array([[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]], dtype=np.float32)]
-            if bundle == 'AF_left'
-            else []
-        )
-        tgram = nb.streamlines.Tractogram(streamlines, affine_to_rasmm=np.eye(4))
-        nb.streamlines.save(tgram, op.join(out_dir, f'{bundle}.tck'))
+    def fake_prob_track(tom, **kwargs):
+        calls.append((tom.shape, kwargs))
+        if len(calls) == 1:
+            return [np.array([[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]], dtype=np.float32)]
+        return []
 
-    monkeypatch.setattr('tractseg.libs.tracking.track', fake_track)
+    monkeypatch.setattr('tractseg.libs.tractseg_prob_tracking.track', fake_prob_track)
     monkeypatch.chdir(tmp_path)
 
     result = TractSegTracking(
@@ -433,14 +405,91 @@ def test_tractseg_tracking_interface(tmp_path, monkeypatch):
         nr_fibers=500,
     ).run()
 
-    assert [c[0] for c in calls] == ['AF_left', 'AF_right']
-    assert calls[0][1]['tracking_software'] == 'tractseg'
-    assert calls[0][1]['tracking_algorithm'] == 'fixed_prob'
-    assert calls[0][1]['nr_fibers'] == 500
+    assert len(calls) == 2
+    assert calls[0][0] == (4, 4, 4, 3)
+    assert calls[0][1]['max_nr_fibers'] == 500
+    assert calls[0][1]['spacing'] == pytest.approx(2.0)
     # Empty AF_right is excluded so BundleMapper won't receive an empty tractogram.
     # Nipype OutputMultiObject unwraps a single-element list to a scalar.
     assert result.outputs.bundle_names == 'AF_left'
     assert result.outputs.tck_files.endswith('AF_left.tck')
+
+
+def test_tractseg_tracking_rejects_anisotropic(tmp_path):
+    """TractSegTracking rejects anisotropic voxels."""
+    aniso_affine = np.diag([2.0, 2.0, 3.0, 1.0])
+    peaks_file = tmp_path / 'peaks.nii.gz'
+    seg_file = tmp_path / 'tracts.nii.gz'
+    endings_file = tmp_path / 'endings.nii.gz'
+    tom_file = tmp_path / 'tom.nii.gz'
+    nb.Nifti1Image(np.zeros((4, 4, 4, 9), dtype=np.float32), aniso_affine).to_filename(peaks_file)
+    nb.Nifti1Image(np.ones((4, 4, 4, 1), dtype=np.uint8), aniso_affine).to_filename(seg_file)
+    nb.Nifti1Image(np.ones((4, 4, 4, 2), dtype=np.uint8), aniso_affine).to_filename(endings_file)
+    nb.Nifti1Image(np.ones((4, 4, 4, 3), dtype=np.float32), aniso_affine).to_filename(tom_file)
+
+    with pytest.raises(ValueError, match='isotropic voxels'):
+        TractSegTracking(
+            peaks_file=str(peaks_file),
+            tract_segmentation_file=str(seg_file),
+            endings_segmentation_file=str(endings_file),
+            tom_file=str(tom_file),
+            bundle_names=['AF_left'],
+            endings_names=['AF_left_b', 'AF_left_e'],
+        ).run()
+
+
+def test_get_mni_flip_oblique_affine():
+    """get_mni_flip preserves world coordinates for rotated (oblique) affines."""
+    from qsirecon.interfaces.tractseg import _flip_voxels, get_mni_flip
+
+    angle = np.radians(10.0)
+    rot = np.array(
+        [
+            [np.cos(angle), -np.sin(angle), 0.0],
+            [np.sin(angle), np.cos(angle), 0.0],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+    affine = np.eye(4)
+    affine[:3, :3] = rot @ np.diag([-2.0, -2.0, 2.0])
+    affine[:3, 3] = [10.0, 20.0, -5.0]
+    shape = (5, 6, 7)
+
+    flip_axes, flipped_affine = get_mni_flip(affine, shape)
+    assert flip_axes == ['y']
+
+    grid = np.arange(np.prod(shape)).reshape(shape)
+    flipped_grid = _flip_voxels(grid, flip_axes)
+    # Every voxel's world coordinate must match between original and flipped grids
+    for ijk in [(0, 0, 0), (4, 5, 6), (2, 1, 3)]:
+        val = grid[ijk]
+        flipped_ijk = tuple(int(c[0]) for c in np.where(flipped_grid == val))
+        np.testing.assert_allclose(
+            nb.affines.apply_affine(affine, ijk),
+            nb.affines.apply_affine(flipped_affine, flipped_ijk),
+        )
+
+
+def test_mask_and_normalize_peaks_in_place(tmp_path):
+    """In-place TOM masking is bit-identical to TractSeg's mask_and_normalize_peaks."""
+    from tractseg.libs import peak_utils
+
+    from qsirecon.interfaces.tractseg import _mask_and_normalize_peaks_in_place
+
+    rng = np.random.default_rng(42)
+    bundles = ['AF_left', 'CST_right']
+    for bundle in bundles:
+        mask = (rng.random((6, 7, 8)) > 0.7).astype(np.uint8)
+        nb.Nifti1Image(mask, LPS_AFFINE).to_filename(tmp_path / f'{bundle}.nii.gz')
+
+    peaks = rng.normal(size=(6, 7, 8, 3 * len(bundles))).astype(np.float32)
+    expected = peak_utils.mask_and_normalize_peaks(
+        peaks.copy(), str(tmp_path), bundles, dilation=1, nr_cpus=1
+    )
+    actual = _mask_and_normalize_peaks_in_place(
+        peaks.copy(), str(tmp_path), bundles, dilation=1, nr_cpus=1
+    )
+    np.testing.assert_array_equal(actual, expected)
 
 
 @pytest.mark.parametrize('probs', [False, True])
