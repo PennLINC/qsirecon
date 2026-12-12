@@ -470,7 +470,8 @@ class TractSeg(SimpleInterface):
 
                 if seg.shape[3] != len(bundle_names):
                     raise RuntimeError(
-                        f'TractSeg returned {seg.shape[3]} volumes for {len(bundle_names)} bundles.'
+                        f'TractSeg returned {seg.shape[3]} volumes '
+                        f'for {len(bundle_names)} bundles.'
                     )
                 dtype = np.float32 if self.inputs.get_probabilities else np.uint8
 

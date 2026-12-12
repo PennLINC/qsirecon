@@ -1,7 +1,6 @@
 """Tests for the TractSeg recon action."""
 
 import json
-import os
 import os.path as op
 
 import nibabel as nb
@@ -370,7 +369,7 @@ def test_tractseg_tom_interface(tmp_path, monkeypatch):
 
 
 def test_tractseg_tracking_interface(tmp_path, monkeypatch):
-    """TractSegTracking runs prob tracking in-memory with flipped affine and skips empty bundles."""
+    """TractSegTracking runs prob tracking with flipped affine and skips empty bundles."""
     bundles = ['AF_left', 'AF_right']
     endings = ['AF_left_b', 'AF_left_e', 'AF_right_b', 'AF_right_e']
 
