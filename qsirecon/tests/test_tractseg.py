@@ -147,7 +147,7 @@ def test_init_tractseg_wf(tractseg_config, get_probabilities):
 
     parent = pe.Workflow(name='parent')
     parent.add_nodes([workflow])
-    _check_bundle_map_input(parent, 'tractseg')
+    _check_bundle_map_input(parent, {'name': 'bundle_means', 'input': 'tractseg'})
 
 
 def test_init_tractseg_wf_no_tracking(tractseg_config):
@@ -346,7 +346,7 @@ def test_tractseg_tom_interface(tmp_path, monkeypatch):
         assert op.exists(op.join(kwargs['tract_segmentations_path'], f'{bundles[0]}.nii.gz'))
         parts_called.append(kwargs['peak_regression_part'])
         # 18 bundles * 3 peak components = 54 volumes per part
-        return np.repeat(data[..., :3], 18, axis=3)
+        return np.tile(data[..., :3], (1, 1, 1, 18))
 
     monkeypatch.setattr('tractseg.python_api.run_tractseg', fake_run_tractseg)
     monkeypatch.chdir(tmp_path)
@@ -437,10 +437,10 @@ def test_tractseg_tracking_interface(tmp_path, monkeypatch):
     assert calls[0][1]['tracking_software'] == 'tractseg'
     assert calls[0][1]['tracking_algorithm'] == 'fixed_prob'
     assert calls[0][1]['nr_fibers'] == 500
-    # Empty AF_right is excluded so BundleMapper won't receive an empty tractogram
-    assert result.outputs.bundle_names == ['AF_left']
-    assert len(result.outputs.tck_files) == 1
-    assert result.outputs.tck_files[0].endswith('AF_left.tck')
+    # Empty AF_right is excluded so BundleMapper won't receive an empty tractogram.
+    # Nipype OutputMultiObject unwraps a single-element list to a scalar.
+    assert result.outputs.bundle_names == 'AF_left'
+    assert result.outputs.tck_files.endswith('AF_left.tck')
 
 
 @pytest.mark.parametrize('probs', [False, True])

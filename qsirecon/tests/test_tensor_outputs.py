@@ -50,6 +50,7 @@ def test_tortoise_dec_and_eigvec_interfaces(tmp_path, monkeypatch):
 def test_tortoise_tensor_datasinks_excluded_from_recon_scalars(tmp_path, monkeypatch):
     """TORTOISE writes tensor, DEC, evec, and eval via DerivativesDataSink, not ReconScalars."""
     monkeypatch.setattr(config.execution, 'output_dir', tmp_path / 'out')
+    monkeypatch.setattr(config.nipype, 'omp_nthreads', 2)
 
     wf = init_tortoise_estimator_wf(
         inputs_dict={'dwi_metadata': {}},
@@ -72,7 +73,7 @@ def test_tortoise_tensor_datasinks_excluded_from_recon_scalars(tmp_path, monkeyp
         assert ds_node.inputs.suffix == 'dwimap'
         assert ds_node.inputs.datatype == 'dwi'
         assert ds_node.inputs.extension == 'nii.gz'
-        assert ds_node.inputs.compress is True
+        assert ds_node.inputs.compress == [True]
         assert ds_node.inputs.base_directory.endswith('qsirecon-TORTOISE')
 
     # None of these non-scalar outputs should be in TORTOISEReconScalars
@@ -116,7 +117,7 @@ def test_dipy_dki_tensor_datasinks_excluded_from_recon_scalars(tmp_path, monkeyp
         assert ds_node.inputs.suffix == 'dwimap'
         assert ds_node.inputs.datatype == 'dwi'
         assert ds_node.inputs.extension == 'nii.gz'
-        assert ds_node.inputs.compress is True
+        assert ds_node.inputs.compress == [True]
         assert ds_node.inputs.base_directory.endswith('qsirecon-DKI')
 
     for key in ('tensor', 'colorFA', 'dec', 'evecs', 'evals', 'kt'):
@@ -143,7 +144,7 @@ def test_dsi_studio_tensor_components_excluded_from_recon_scalars(tmp_path, monk
         assert ds_node.inputs.suffix == 'dwimap'
         assert ds_node.inputs.datatype == 'dwi'
         assert ds_node.inputs.extension == 'nii.gz'
-        assert ds_node.inputs.compress is True
+        assert ds_node.inputs.compress == [True]
         assert ds_node.inputs.base_directory.endswith('qsirecon-DSIStudio')
 
     # Verify recon_scalars has no incoming edges from fix_txx..fix_tzz
@@ -158,6 +159,7 @@ def test_dsi_studio_tensor_components_excluded_from_recon_scalars(tmp_path, monk
 def test_build_workflow_connects_source_file_to_tensor_datasinks(tmp_path, monkeypatch):
     """init_dwi_recon_workflow connects inputnode.dwi_file to all new tensor datasinks."""
     monkeypatch.setattr(config.execution, 'output_dir', tmp_path / 'out')
+    monkeypatch.setattr(config.nipype, 'omp_nthreads', 2)
 
     spec = {
         'name': 'tensor_test',
