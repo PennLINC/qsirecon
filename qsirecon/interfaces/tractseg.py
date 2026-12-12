@@ -438,7 +438,7 @@ class TractSegTracking(SimpleInterface):
         import multiprocessing
         from types import SimpleNamespace
 
-        from tractseg.libs import tracking, tractseg_prob_tracking
+        from tractseg.libs import fiber_utils, tracking, tractseg_prob_tracking
 
         all_bundles = list(self.inputs.bundle_names)
         if isdefined(self.inputs.bundles) and self.inputs.bundles:
@@ -461,14 +461,15 @@ class TractSegTracking(SimpleInterface):
         found_tck_files = []
         found_bundle_names = []
 
-        # tractseg_prob_tracking shares _PEAKS and masks via module globals across
-        # multiprocessing.Pool workers, which requires the 'fork' start method.
-        # Under Nipype's MultiProc (forkserver/spawn), default Pool workers see _PEAKS=None.
-        orig_mp = tractseg_prob_tracking.multiprocessing
+        # tractseg_prob_tracking and fiber_utils share module globals (_PEAKS, _FIBER_BATCHES,
+        # etc.) across multiprocessing.Pool workers, which requires the 'fork' start method.
+        # Under Nipype's MultiProc (forkserver/spawn), default Pool workers see None.
+        orig_prob_mp = tractseg_prob_tracking.multiprocessing
+        orig_fiber_mp = fiber_utils.multiprocessing
         if 'fork' in multiprocessing.get_all_start_methods():
-            tractseg_prob_tracking.multiprocessing = SimpleNamespace(
-                Pool=multiprocessing.get_context('fork').Pool
-            )
+            fork_mp = SimpleNamespace(Pool=multiprocessing.get_context('fork').Pool)
+            tractseg_prob_tracking.multiprocessing = fork_mp
+            fiber_utils.multiprocessing = fork_mp
 
         try:
             with tempfile.TemporaryDirectory(dir=runtime.cwd) as tmp_dir:
@@ -522,7 +523,8 @@ class TractSegTracking(SimpleInterface):
                     found_tck_files.append(dst_tck)
                     found_bundle_names.append(bundle)
         finally:
-            tractseg_prob_tracking.multiprocessing = orig_mp
+            tractseg_prob_tracking.multiprocessing = orig_prob_mp
+            fiber_utils.multiprocessing = orig_fiber_mp
 
         self._results['tck_files'] = found_tck_files
         self._results['bundle_names'] = found_bundle_names
