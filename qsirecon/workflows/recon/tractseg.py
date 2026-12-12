@@ -133,9 +133,7 @@ def _check_params(params):
 
     nr_fibers = params.get('nr_fibers', 2000)
     if isinstance(nr_fibers, bool) or not isinstance(nr_fibers, int) or nr_fibers <= 0:
-        raise ValueError(
-            f'TractSeg "nr_fibers" must be a positive integer, not "{nr_fibers}".'
-        )
+        raise ValueError(f'TractSeg "nr_fibers" must be a positive integer, not "{nr_fibers}".')
 
     tracking_dilation = params.get('tracking_dilation', 0)
     if (
@@ -158,8 +156,10 @@ def _check_params(params):
     if bundles is not None:
         if isinstance(bundles, str):
             bundles = [bundles]
-        if not isinstance(bundles, list) or not bundles or not all(
-            isinstance(b, str) and b for b in bundles
+        if (
+            not isinstance(bundles, list)
+            or not bundles
+            or not all(isinstance(b, str) and b for b in bundles)
         ):
             raise ValueError(
                 f'TractSeg "bundles" must be a non-empty list of bundle names, not {bundles!r}.'

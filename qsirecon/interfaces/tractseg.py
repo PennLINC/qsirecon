@@ -162,8 +162,7 @@ def _split_4d_to_dir(img_file, names, out_dir, binary=False, vols_per_item=1, dt
     expected_vols = len(names) * vols_per_item
     if img.ndim != 4 or img.shape[3] != expected_vols:
         raise ValueError(
-            f'Expected 4D image with {expected_vols} volumes in {img_file}, '
-            f'got shape {img.shape}.'
+            f'Expected 4D image with {expected_vols} volumes in {img_file}, got shape {img.shape}.'
         )
     for idx, name in enumerate(names):
         if vols_per_item == 1:
@@ -444,9 +443,7 @@ class TractSegTracking(SimpleInterface):
         if isdefined(self.inputs.bundles) and self.inputs.bundles:
             unknown = sorted(set(self.inputs.bundles) - set(all_bundles))
             if unknown:
-                raise ValueError(
-                    f'Unknown TractSeg bundle names: {", ".join(unknown)}.'
-                )
+                raise ValueError(f'Unknown TractSeg bundle names: {", ".join(unknown)}.')
             target_bundles = list(dict.fromkeys(self.inputs.bundles))
         else:
             target_bundles = all_bundles
