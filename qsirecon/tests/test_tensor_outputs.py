@@ -91,7 +91,7 @@ def test_tortoise_tensor_datasinks_excluded_from_recon_scalars(tmp_path, monkeyp
 
 
 def test_dipy_dki_tensor_datasinks_excluded_from_recon_scalars(tmp_path, monkeypatch):
-    """DIPY DKI writes tensor, DEC, evec, eval, and kt via DerivativesDataSink, not ReconScalars."""
+    """DIPY DKI writes tensor, DEC, evec, eval, and kt via DerivativesDataSink, not scalars."""
     monkeypatch.setattr(config.execution, 'output_dir', tmp_path / 'out')
 
     wf = init_dipy_dki_recon_wf(

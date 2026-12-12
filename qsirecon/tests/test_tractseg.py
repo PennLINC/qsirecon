@@ -75,7 +75,10 @@ def test_check_params_defaults():
         ({'output_types': []}, 'output_types'),
         ({'output_types': ['TOM']}, 'requires "tract_segmentation"'),
         ({'tract_definition': 'xtract'}, 'TractQuerier\\+ bundle definitions'),
-        ({'tract_definition': 'xtract', 'output_types': ['tract_segmentation', 'TOM']}, 'TractQuerier\\+'),
+        (
+            {'tract_definition': 'xtract', 'output_types': ['tract_segmentation', 'TOM']},
+            'TractQuerier\\+',
+        ),
         ({'tract_definition': 'AFQ'}, 'tract_definition'),
         ({'get_probabilities': 'yes'}, 'get_probabilities'),
         ({'tom_dilation': -1}, 'tom_dilation'),
