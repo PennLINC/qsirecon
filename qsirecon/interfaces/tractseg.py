@@ -435,7 +435,10 @@ class TractSegTracking(SimpleInterface):
     output_spec = _TractSegTrackingOutputSpec
 
     def _run_interface(self, runtime):
-        from tractseg.libs import tracking
+        import multiprocessing
+        from types import SimpleNamespace
+
+        from tractseg.libs import tracking, tractseg_prob_tracking
 
         all_bundles = list(self.inputs.bundle_names)
         if isdefined(self.inputs.bundles) and self.inputs.bundles:
@@ -458,56 +461,68 @@ class TractSegTracking(SimpleInterface):
         found_tck_files = []
         found_bundle_names = []
 
-        with tempfile.TemporaryDirectory(dir=runtime.cwd) as tmp_dir:
-            _split_4d_to_dir(
-                self.inputs.tract_segmentation_file,
-                all_bundles,
-                op.join(tmp_dir, 'bundle_segmentations'),
-                binary=True,
-            )
-            _split_4d_to_dir(
-                self.inputs.endings_segmentation_file,
-                list(self.inputs.endings_names),
-                op.join(tmp_dir, 'endings_segmentations'),
-                binary=True,
-            )
-            _split_4d_to_dir(
-                self.inputs.tom_file,
-                all_bundles,
-                op.join(tmp_dir, 'TOM'),
-                binary=False,
-                vols_per_item=3,
-                dtype=np.float32,
+        # tractseg_prob_tracking shares _PEAKS and masks via module globals across
+        # multiprocessing.Pool workers, which requires the 'fork' start method.
+        # Under Nipype's MultiProc (forkserver/spawn), default Pool workers see _PEAKS=None.
+        orig_mp = tractseg_prob_tracking.multiprocessing
+        if 'fork' in multiprocessing.get_all_start_methods():
+            tractseg_prob_tracking.multiprocessing = SimpleNamespace(
+                Pool=multiprocessing.get_context('fork').Pool
             )
 
-            tracking_folder = 'trackings'
-            for bundle in target_bundles:
-                tracking.track(
-                    bundle,
-                    self.inputs.peaks_file,
-                    tmp_dir,
-                    tracking_on_FODs=False,
-                    tracking_software=tracking_software,
-                    tracking_algorithm=tracking_algorithm,
-                    filter_by_endpoints=self.inputs.filter_by_endpoints,
-                    output_format='tck',
-                    nr_fibers=self.inputs.nr_fibers,
-                    nr_cpus=self.inputs.nr_cpus,
-                    tracking_folder=tracking_folder,
-                    dilation=self.inputs.tracking_dilation,
+        try:
+            with tempfile.TemporaryDirectory(dir=runtime.cwd) as tmp_dir:
+                _split_4d_to_dir(
+                    self.inputs.tract_segmentation_file,
+                    all_bundles,
+                    op.join(tmp_dir, 'bundle_segmentations'),
+                    binary=True,
                 )
-                src_tck = op.join(tmp_dir, tracking_folder, f'{bundle}.tck')
-                if not op.exists(src_tck) or not _has_streamlines(src_tck):
-                    LOGGER.warning(
-                        'TractSeg tracking produced no streamlines for bundle %s; skipping.',
-                        bundle,
-                    )
-                    continue
+                _split_4d_to_dir(
+                    self.inputs.endings_segmentation_file,
+                    list(self.inputs.endings_names),
+                    op.join(tmp_dir, 'endings_segmentations'),
+                    binary=True,
+                )
+                _split_4d_to_dir(
+                    self.inputs.tom_file,
+                    all_bundles,
+                    op.join(tmp_dir, 'TOM'),
+                    binary=False,
+                    vols_per_item=3,
+                    dtype=np.float32,
+                )
 
-                dst_tck = op.join(runtime.cwd, f'{bundle}.tck')
-                shutil.move(src_tck, dst_tck)
-                found_tck_files.append(dst_tck)
-                found_bundle_names.append(bundle)
+                tracking_folder = 'trackings'
+                for bundle in target_bundles:
+                    tracking.track(
+                        bundle,
+                        self.inputs.peaks_file,
+                        tmp_dir,
+                        tracking_on_FODs=False,
+                        tracking_software=tracking_software,
+                        tracking_algorithm=tracking_algorithm,
+                        filter_by_endpoints=self.inputs.filter_by_endpoints,
+                        output_format='tck',
+                        nr_fibers=self.inputs.nr_fibers,
+                        nr_cpus=self.inputs.nr_cpus,
+                        tracking_folder=tracking_folder,
+                        dilation=self.inputs.tracking_dilation,
+                    )
+                    src_tck = op.join(tmp_dir, tracking_folder, f'{bundle}.tck')
+                    if not op.exists(src_tck) or not _has_streamlines(src_tck):
+                        LOGGER.warning(
+                            'TractSeg tracking produced no streamlines for bundle %s; skipping.',
+                            bundle,
+                        )
+                        continue
+
+                    dst_tck = op.join(runtime.cwd, f'{bundle}.tck')
+                    shutil.move(src_tck, dst_tck)
+                    found_tck_files.append(dst_tck)
+                    found_bundle_names.append(bundle)
+        finally:
+            tractseg_prob_tracking.multiprocessing = orig_mp
 
         self._results['tck_files'] = found_tck_files
         self._results['bundle_names'] = found_bundle_names
