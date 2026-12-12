@@ -425,9 +425,8 @@ class TractSeg(SimpleInterface):
                         )
                         part_seg = _flip_voxels(part_seg, flip_axes)
                         part_bundles = _tom_part_bundle_names(part)
-                        if (
-                            part_seg.shape[3] == TOM_VOLUMES_PER_BUNDLE * len(part_bundles)
-                            and all(bundle in bundle_names for bundle in part_bundles)
+                        if part_seg.shape[3] == TOM_VOLUMES_PER_BUNDLE * len(part_bundles) and all(
+                            bundle in bundle_names for bundle in part_bundles
                         ):
                             for part_idx, bundle in enumerate(part_bundles):
                                 idx = bundle_names.index(bundle)
