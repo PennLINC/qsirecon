@@ -80,10 +80,10 @@ def _build_mrtrix_connectivity():
 @pytest.mark.parametrize(
     ('builder', 'expected'),
     [
-        (_build_pyafq, 'Tractometry was performed with pyAFQ'),
+        (_build_pyafq, 'was run with its default settings.'),
         (_build_mpat, 'Markov probabilistic absorbing tractography'),
-        (_build_dsi_studio_connectivity, 'atlasgraph action of DSI Studio'),
-        (_build_dsi_studio_export, 'Scalar maps were exported from the DSI Studio fib file'),
+        (_build_dsi_studio_connectivity, 'connectivity analysis of DSI Studio'),
+        (_build_dsi_studio_export, 'reoriented to match the preprocessed DWI'),
         (_build_global_tractography, "MRtrix3's tckglobal command"),
         (
             _build_mrtrix_tractography,
@@ -128,17 +128,62 @@ def test_mrtrix_tractography_desc_without_options(builder_config):
     )
 
 
-def _plain_workflow_calls(path):
-    """Return the line numbers of calls such as ``pe.Workflow(...)`` in a module."""
+def test_pyafq_desc_names_partial_export(builder_config):
+    """A pyAFQ node that exports a single output does not claim to have run everything."""
+    from qsirecon.workflows.recon.pyafq import init_pyafq_wf
+
+    child = init_pyafq_wf(ANAT_STATUS, name='afq', params={'export': 'streamlines'})
+    assert child.__desc__.endswith(
+        'was run with its default settings. Only its streamlines output was exported.'
+    )
+
+
+def test_afq_settings_code_span_survives_backticks():
+    """pyAFQ settings with a backtick do not end the Markdown code span early."""
+    from qsirecon.workflows.recon.pyafq import _describe_afq_settings
+
+    assert _describe_afq_settings({}) == 'its default settings'
+    assert _describe_afq_settings({'a': 'x`y'}) == "the settings `` {'a': 'x`y'} ``"
+
+
+def test_mrtrix_connectivity_desc_names_sift2_weighted_measures(builder_config):
+    """Only the tck2connectome measures that use the SIFT2 weights are described as weighted."""
+    from qsirecon.workflows.recon.mrtrix import init_mrtrix_connectivity_wf
+
+    child = init_mrtrix_connectivity_wf(
+        {},
+        name='mrtrix_conn',
+        params={
+            'tck2connectome': [
+                {'measure': 'sift_count', 'use_sift_weights': True},
+                {'measure': 'count'},
+            ],
+        },
+    )
+    assert child.__desc__.endswith(
+        "MRtrix3's tck2connectome command [@mrtrix3]. Streamlines were weighted by their "
+        'SIFT2 weights in the sift_count matrices, when the tractography computed them. '
+    )
+    assert 'SIFT2' not in _build_mrtrix_connectivity().__desc__
+
+
+def _plain_workflow_uses(path):
+    """Return the line numbers of plain nipype Workflow uses in a module.
+
+    These are calls such as ``pe.Workflow(...)`` and imports such as
+    ``from nipype.pipeline.engine import Workflow``.
+    """
     tree = ast.parse(path.read_text(encoding='utf-8'))
     lines = []
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Attribute) and func.attr == 'Workflow':
+                lines.append(node.lineno)
 
-        func = node.func
-        if isinstance(func, ast.Attribute) and func.attr == 'Workflow':
-            lines.append(node.lineno)
+        elif isinstance(node, ast.ImportFrom) and (node.module or '').startswith('nipype'):
+            if any(alias.name == 'Workflow' for alias in node.names):
+                lines.append(node.lineno)
 
     return lines
 
@@ -149,7 +194,7 @@ def test_recon_workflows_use_literate_workflow():
     offenders = {
         path.name: lines
         for path in sorted(recon_dir.glob('*.py'))
-        if (lines := _plain_workflow_calls(path))
+        if (lines := _plain_workflow_uses(path))
     }
     assert not offenders, (
         'Use niworkflows LiterateWorkflow (imported as Workflow) instead of pe.Workflow: '

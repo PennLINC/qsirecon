@@ -575,8 +575,8 @@ def init_dsi_studio_connectivity_wf(
     suffix_str = f' (outputs written to qsirecon-{qsirecon_suffix})' if qsirecon_suffix else ''
     workflow.__desc__ = (
         f'\n\n#### DSI Studio Connectivity{suffix_str}\n\n'
-        'Streamline-based connectivity matrices were calculated with the atlasgraph action of '
-        f'DSI Studio (version {DSI_STUDIO_VERSION}). '
+        'Streamline-based connectivity matrices were calculated from the tractography with the '
+        f'connectivity analysis of DSI Studio (version {DSI_STUDIO_VERSION}). '
     )
 
     inputnode = pe.Node(
@@ -677,7 +677,7 @@ def init_dsi_studio_export_wf(
     workflow.__desc__ = (
         f'\n\n#### DSI Studio Scalar Maps{suffix_str}\n\n'
         'Scalar maps were exported from the DSI Studio fib file to NIfTI images, '
-        'and their headers were set to match the preprocessed DWI. '
+        'reoriented to match the preprocessed DWI, and given its affine. '
     )
 
     inputnode = pe.Node(

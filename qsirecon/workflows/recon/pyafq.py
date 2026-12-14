@@ -90,7 +90,8 @@ def _describe_afq_settings(kwargs):
     if not kwargs:
         return 'its default settings'
 
-    return f'the settings `{kwargs!s}`'
+    # A double-backtick code span stays intact if a setting contains a single backtick.
+    return f'the settings `` {kwargs!s} ``'
 
 
 def init_pyafq_wf(inputs_dict, name='afq', qsirecon_suffix='', params={}):
@@ -123,12 +124,15 @@ def init_pyafq_wf(inputs_dict, name='afq', qsirecon_suffix='', params={}):
     omp_nthreads = config.nipype.omp_nthreads
     kwargs = _parse_qsirecon_params_dict(params)
 
+    export = params.get('export', 'all')
     suffix_str = f' (outputs written to qsirecon-{qsirecon_suffix})' if qsirecon_suffix else ''
     workflow.__desc__ = (
         f'\n\n#### pyAFQ{suffix_str}\n\n'
-        f'Tractometry was performed with pyAFQ (version {AFQ.__version__}) [@pyafq; @pyafq2], '
-        f'using {_describe_afq_settings(kwargs)}.'
+        f'pyAFQ (version {AFQ.__version__}) [@pyafq; @pyafq2] was run with '
+        f'{_describe_afq_settings(kwargs)}.'
     )
+    if export != 'all':
+        workflow.__desc__ += f' Only its {export} output was exported.'
 
     use_external_tracking = params.get('use_external_tracking', False)
     has_probsegs = inputs_dict.get('has_qsiprep_probsegs', False)
@@ -146,7 +150,7 @@ def init_pyafq_wf(inputs_dict, name='afq', qsirecon_suffix='', params={}):
         PyAFQRecon(
             kwargs=kwargs,
             n_procs=omp_nthreads,
-            export=params.get('export', 'all'),
+            export=export,
         ),
         name='run_afq',
         n_procs=omp_nthreads,

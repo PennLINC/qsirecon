@@ -806,8 +806,21 @@ def init_mrtrix_connectivity_wf(
     workflow.__desc__ = (
         f'\n\n#### MRtrix3 Connectivity{suffix_str}\n\n'
         'Connectivity matrices were calculated from the streamlines with '
-        "MRtrix3's tck2connectome command [@mrtrix3]. "
+        "MRtrix3's tck2connectome command [@mrtrix3]."
     )
+    # BuildConnectome passes the SIFT2 weights only for measures that ask for them.
+    weighted_measures = [
+        param_set['measure']
+        for param_set in params.get('tck2connectome', [])
+        if param_set.get('use_sift_weights', False)
+    ]
+    if weighted_measures:
+        workflow.__desc__ += (
+            ' Streamlines were weighted by their SIFT2 weights in the '
+            f'{", ".join(weighted_measures)} matrices, when the tractography computed them.'
+        )
+
+    workflow.__desc__ += ' '
 
     inputnode = pe.Node(
         niu.IdentityInterface(
