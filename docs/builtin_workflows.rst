@@ -638,6 +638,18 @@ Other Outputs
    :widths: 15, 30
 
 
+.. _dsi_studio_autotrack_bundle_shape:
+
+``dsi_studio_autotrack_bundle_shape``
+=====================================
+
+This workflow runs :ref:`dsi_studio_autotrack` and passes the reconstructed bundles to
+:ref:`bundle_shape`. The ``qsirecon-DSIStudio`` derivative dataset also includes a
+``*_desc-bundleshape_bundlestats.tsv`` table and its JSON sidecar for each DWI series.
+The table contains one row per reconstructed bundle, with its streamline count and
+whole-bundle shape measures from trx-shape :footcite:p:`trxshape,autotrack,scilpy`.
+
+
 .. _ss3t_fod_autotrack:
 
 ``ss3t_fod_autotrack``

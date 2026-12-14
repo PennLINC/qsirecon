@@ -378,6 +378,42 @@ native space.
 The tensor components from DSI Studio (``param-txx`` to ``param-tzz``) are also only written
 in subject native space, because warping them separately would not rotate the tensor.
 
+.. _bundle_shape:
+
+Measuring bundle shape
+----------------------
+
+Add a ``bundle_shape`` node to measure each bundle reconstructed by DSI Studio AutoTrack,
+pyAFQ, or TractSeg with tracking enabled. ``input`` is the name of the tractography node.
+The shape node inherits the tractography node's ``qsirecon_suffix``, which must be set on
+the tractography node. The built-in ``dsi_studio_autotrack_bundle_shape`` spec runs this
+example with AutoTrack.
+
+.. code-block:: yaml
+
+  - action: bundle_shape
+    input: autotrackgqi
+    name: bundle_shape
+    software: qsirecon
+
+The table and its JSON sidecar are written to the tractography workflow's derivative
+dataset, under the same subject and session ``dwi/`` directory. With the example node
+name, the files end in ``_desc-bundleshape_bundlestats.tsv`` and
+``_desc-bundleshape_bundlestats.json``. Each row contains the original bundle name,
+the number of streamlines, and the whole-bundle measures. Undefined values are written
+as ``n/a``. If tracking produces no bundle files, the table contains only the header.
+
+The measures come from trx-shape :footcite:p:`trxshape`, which implements Fang-Cheng
+Yeh's shape descriptors :footcite:p:`autotrack` and uses Scilpy conventions for span and
+endpoint radius and irregularity :footcite:p:`scilpy`. trx-shape estimates volume and
+surface area on a fixed, world-aligned grid. The JSON records the estimator settings,
+column definitions, units, software version, and references. The first streamline orients
+each bundle's centroid, so ``start``, ``end``, and the ordering of quarters may vary
+across scans of the same anatomical bundle. DSI Studio's AutoTrack CSV continues to be
+available alongside the trx-shape TSV.
+
+QSIRecon container images that include this workflow ship with ``trx-shape``.
+
 .. _scalars_to_bundles:
 
 Mapping scalar data to bundles
