@@ -571,10 +571,12 @@ def init_dsi_studio_connectivity_wf(
             Maximum streamline length in millimeters.
 
     """
-    workflow = pe.Workflow(name=name)
+    workflow = Workflow(name=name)
+    suffix_str = f' (outputs written to qsirecon-{qsirecon_suffix})' if qsirecon_suffix else ''
     workflow.__desc__ = (
-        "Streamline-based connectivity matrices were calculated using DSI Studio's "
-        "'atlasgraph' command."
+        f'\n\n#### DSI Studio Connectivity{suffix_str}\n\n'
+        'Streamline-based connectivity matrices were calculated from the tractography with the '
+        f'connectivity analysis of DSI Studio (version {DSI_STUDIO_VERSION}). '
     )
 
     inputnode = pe.Node(
@@ -670,10 +672,12 @@ def init_dsi_studio_export_wf(
             Isotropic component of the ODF in each voxel.
 
     """
-    workflow = pe.Workflow(name=name)
+    workflow = Workflow(name=name)
+    suffix_str = f' (outputs written to qsirecon-{qsirecon_suffix})' if qsirecon_suffix else ''
     workflow.__desc__ = (
-        'Scalar maps were exported from a DSI Studio fib file into NIfTI files with correct '
-        'headers.'
+        f'\n\n#### DSI Studio Scalar Maps{suffix_str}\n\n'
+        'Scalar maps were exported from the DSI Studio fib file to NIfTI images, '
+        'reoriented to match the preprocessed DWI, and given its affine. '
     )
 
     inputnode = pe.Node(
