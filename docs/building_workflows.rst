@@ -383,11 +383,11 @@ in subject native space, because warping them separately would not rotate the te
 Measuring bundle shape
 ----------------------
 
-The built-in DSI Studio AutoTrack, pyAFQ, and TractSeg tractography specs measure bundle shape
-by default. In a custom spec, add a ``bundle_shape`` node and set ``input`` to the name of the
-tractography node. The shape node inherits the tractography node's ``qsirecon_suffix``, which
-must be set on the tractography node. The built-in ``dsi_studio_autotrack`` spec uses this
-configuration.
+Bundle shape is measured by default in ``dsi_studio_autotrack``, ``ss3t_fod_autotrack``,
+the pyAFQ tractometry presets, and ``mrtrix_multishell_msmt_tractseg``. In a custom spec,
+add a ``bundle_shape`` node and set ``input`` to the name of the tractography node.
+The shape node inherits the tractography node's ``qsirecon_suffix``, which must be set
+on the tractography node. The built-in ``dsi_studio_autotrack`` spec uses this configuration.
 
 .. code-block:: yaml
 
