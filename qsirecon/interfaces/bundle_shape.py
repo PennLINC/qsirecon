@@ -13,6 +13,7 @@ import numpy as np
 from nipype.interfaces.base import (
     BaseInterfaceInputSpec,
     File,
+    InputMultiObject,
     SimpleInterface,
     TraitedSpec,
     isdefined,
@@ -76,8 +77,10 @@ for _end in ('start', 'end'):
 
 
 class _BundleShapeInputSpec(BaseInterfaceInputSpec):
-    tck_files = traits.List(File(exists=True), desc='per-bundle TCK tractograms')
-    bundle_names = traits.List(traits.Str, desc='names corresponding to the TCK tractograms')
+    tck_files = InputMultiObject(File(exists=True), desc='per-bundle TCK tractograms')
+    bundle_names = InputMultiObject(
+        traits.Str(), desc='names corresponding to the TCK tractograms'
+    )
     bundle_tractogram = File(exists=True, desc='segmented pyAFQ TRK or TRX with companion JSON')
 
 

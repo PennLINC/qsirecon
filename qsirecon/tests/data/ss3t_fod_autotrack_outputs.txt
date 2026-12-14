@@ -10,6 +10,8 @@ derivatives/qsirecon-SS3TAutoTrack/logs/CITATION.tex
 derivatives/qsirecon-SS3TAutoTrack/sub-PNC
 derivatives/qsirecon-SS3TAutoTrack/sub-PNC.html
 derivatives/qsirecon-SS3TAutoTrack/sub-PNC/dwi
+derivatives/qsirecon-SS3TAutoTrack/sub-PNC/dwi/sub-PNC_acq-realistic_space-T1w_desc-bundleshape_bundlestats.json
+derivatives/qsirecon-SS3TAutoTrack/sub-PNC/dwi/sub-PNC_acq-realistic_space-T1w_desc-bundleshape_bundlestats.tsv
 derivatives/qsirecon-SS3TAutoTrack/sub-PNC/dwi/sub-PNC_acq-realistic_space-T1w_model-dhollander_label-CSF_response.json
 derivatives/qsirecon-SS3TAutoTrack/sub-PNC/dwi/sub-PNC_acq-realistic_space-T1w_model-dhollander_label-CSF_response.txt
 derivatives/qsirecon-SS3TAutoTrack/sub-PNC/dwi/sub-PNC_acq-realistic_space-T1w_model-dhollander_label-GM_response.json

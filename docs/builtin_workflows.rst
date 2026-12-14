@@ -184,6 +184,9 @@ QSIRecon repository to populate ``$AFQ_HOME``.
 PyAFQ Outputs
 -------------
 
+The ``qsirecon-PYAFQ`` derivative dataset includes a
+:ref:`bundle shape TSV and JSON sidecar <bundle_shape>` for the recognized bundles.
+
 +------------------------+-------------------------------------------+
 | File Name              | Description                               |
 +========================+===========================================+
@@ -293,6 +296,7 @@ Their JSON sidecars list the bundles in order in ``BundleNames``.
 Per-bundle streamlines are saved in compressed ``.tck.gz`` format with alphanumeric BIDS
 ``bundle`` labels (e.g., ``bundle-AFleft`` for ``AF_left``); bundles with zero streamlines
 are omitted.
+The :ref:`bundle shape TSV and JSON sidecar <bundle_shape>` summarize the reconstructed bundles.
 
 .. list-table::
    :header-rows: 1
@@ -622,6 +626,10 @@ with the dwiref/T1w volumes in DSI Studio due to how the .tck files are read in.
 Diffusion metrics (e.g., dti_fa, gfa, iso,rdi, nrdi02) and shape statistics (e.g., mean_length,
 span, curl, volume, endpoint_radius) are calculated for subject-specific tracts and written out in
 an AutoTrackGQI.csv file.
+The ``qsirecon-DSIStudio`` derivative dataset also includes a
+:ref:`bundle shape TSV and JSON sidecar <bundle_shape>` for each DWI series. The table contains
+the streamline count and whole-bundle shape measures from trx-shape
+:footcite:p:`trxshape,autotrack,scilpy` for each reconstructed bundle.
 
 Scalar Maps
 -----------
@@ -636,18 +644,6 @@ Other Outputs
    :header: "File Name", "Description"
    :file: nonscalars/dsi_studio_autotrack.csv
    :widths: 15, 30
-
-
-.. _dsi_studio_autotrack_bundle_shape:
-
-``dsi_studio_autotrack_bundle_shape``
-=====================================
-
-This workflow runs :ref:`dsi_studio_autotrack` and passes the reconstructed bundles to
-:ref:`bundle_shape`. The ``qsirecon-DSIStudio`` derivative dataset also includes a
-``*_desc-bundleshape_bundlestats.tsv`` table and its JSON sidecar for each DWI series.
-The table contains one row per reconstructed bundle, with its streamline count and
-whole-bundle shape measures from trx-shape :footcite:p:`trxshape,autotrack,scilpy`.
 
 
 .. _ss3t_fod_autotrack:

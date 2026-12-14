@@ -21,13 +21,20 @@ from qsirecon.workflows.recon.bundle_shape import init_bundle_shape_wf
     ('preset', 'source', 'suffix', 'fields'),
     [
         (
-            'dsi_studio_autotrack_bundle_shape',
+            'dsi_studio_autotrack',
             'autotrackgqi',
             'DSIStudio',
             ['tck_files', 'bundle_names'],
         ),
+        ('ss3t_fod_autotrack', 'autotrack_fod', 'SS3TAutoTrack', ['tck_files', 'bundle_names']),
         ('mrtrix_multishell_msmt_tractseg', 'tractseg', 'TractSeg', ['tck_files', 'bundle_names']),
         ('pyafq_tractometry', 'pyafq_tractometry', 'PYAFQ', ['bundle_tractogram']),
+        (
+            'mrtrix_multishell_msmt_pyafq_tractometry',
+            'pyafq_tractometry',
+            'PYAFQ',
+            ['bundle_tractogram'],
+        ),
     ],
 )
 def test_bundle_shape_spec(tmp_path, monkeypatch, preset, source, suffix, fields):
@@ -38,8 +45,6 @@ def test_bundle_shape_spec(tmp_path, monkeypatch, preset, source, suffix, fields
         lambda *args, **kwargs: ['Association_ArcuateFasciculusL'],
     )
     spec = _load_recon_spec(preset)
-    if preset != 'dsi_studio_autotrack_bundle_shape':
-        spec['nodes'].append({'action': 'bundle_shape', 'input': source, 'name': 'bundle_shape'})
 
     inputs = {'has_qsiprep_anat': True, 'shell_scheme': 'multishell'}
     workflow = init_dwi_recon_workflow(spec, inputs)
@@ -61,8 +66,10 @@ def test_bundle_shape_spec(tmp_path, monkeypatch, preset, source, suffix, fields
 
 
 @pytest.mark.skipif(which('trx-shape') is None, reason='requires the trx-shape executable')
-@pytest.mark.parametrize('extension', ['tck', 'trk', 'trx'])
-def test_bundle_shape_derivative(tmp_path, monkeypatch, extension):
+@pytest.mark.parametrize(
+    ('extension', 'n_bundles'), [('tck', 1), ('tck', 2), ('trk', 2), ('trx', 2)]
+)
+def test_bundle_shape_derivative(tmp_path, monkeypatch, extension, n_bundles):
     monkeypatch.setattr(config.execution, 'output_dir', tmp_path)
     workflow = init_bundle_shape_wf(qsirecon_suffix='test')
     workflow.base_dir = str(tmp_path / 'work')
@@ -76,13 +83,14 @@ def test_bundle_shape_derivative(tmp_path, monkeypatch, extension):
 
     x = np.linspace(0, 20, 11)
     streamlines = [np.column_stack((x, np.full_like(x, y), np.ones_like(x))) for y in (3, 4, 5)]
-    names = ['AF_left', 'Right AF']
+    names = ['AF_left', 'Right AF'][:n_bundles]
     if extension == 'tck':
-        paths = [str(tmp_path / f'bundle_{i}.tck') for i in range(2)]
-        for path, points in zip(paths, (streamlines, []), strict=True):
+        paths = [str(tmp_path / f'bundle_{i}.tck') for i in range(n_bundles)]
+        for path, points in zip(paths, (streamlines, [])[:n_bundles], strict=True):
             nb.streamlines.save(nb.streamlines.Tractogram(points, affine_to_rasmm=np.eye(4)), path)
-        inputs.tck_files = paths
-        inputs.bundle_names = names
+        # Nipype's OutputMultiObject returns a scalar when tracking finds one bundle.
+        inputs.tck_files = paths[0] if n_bundles == 1 else paths
+        inputs.bundle_names = names[0] if n_bundles == 1 else names
     else:
         _save_pyafq_bundles(tmp_path, names, streamlines, extension)
         inputs.bundle_tractogram = str(tmp_path / f'bundles.{extension}')
@@ -91,18 +99,18 @@ def test_bundle_shape_derivative(tmp_path, monkeypatch, extension):
     dwi_dir = tmp_path / 'derivatives' / 'qsirecon-test' / 'sub-01' / 'ses-02' / 'dwi'
     tsv = dwi_dir / 'sub-01_ses-02_space-ACPC_desc-bundleshape_bundlestats.tsv'
     with tsv.open() as fobj:
-        first, second = csv.DictReader(fobj, delimiter='\t')
-    assert [first['bundle'], second['bundle']] == names
+        rows = list(csv.DictReader(fobj, delimiter='\t'))
+    assert [row['bundle'] for row in rows] == names
+    first = rows[0]
     assert int(first['n_streamlines']) == 3
     assert float(first['mean_length_mm']) == pytest.approx(20)
     assert float(first['curl']) == pytest.approx(1)
     assert float(first['quarter_1_volume_mm3']) > 0
     assert float(first['end_radius_mm']) > 0
-    if extension == 'tck':
-        assert second['n_streamlines'] == '0'
-        assert second['mean_length_mm'] == 'n/a'
-    else:
-        assert second['n_streamlines'] == '1'
+    if n_bundles == 2:
+        assert rows[1]['n_streamlines'] == ('0' if extension == 'tck' else '1')
+        if extension == 'tck':
+            assert rows[1]['mean_length_mm'] == 'n/a'
     metadata = json.loads(tsv.with_suffix('.json').read_text())
     assert metadata['n_streamlines']['Description']
     assert metadata['mean_length_mm']['Units'] == 'mm'

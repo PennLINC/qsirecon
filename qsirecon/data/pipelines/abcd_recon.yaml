@@ -102,6 +102,11 @@ nodes:
         model: msmt
     qsirecon_suffix: MSMTAutoTrack
     software: DSI Studio
+# Measure bundle shape
+-   action: bundle_shape
+    input: autotrack_fod_msmt
+    name: bundle_shape
+    software: qsirecon
 # Map scalars to bundles
 -   action: bundle_map
     input: autotrack_fod_msmt

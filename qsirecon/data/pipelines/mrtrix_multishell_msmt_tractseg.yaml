@@ -36,4 +36,8 @@ nodes:
         nr_fibers: 2000
     qsirecon_suffix: TractSeg
     software: TractSeg
+-   action: bundle_shape
+    input: tractseg
+    name: bundle_shape
+    software: qsirecon
 space: T1w
