@@ -683,8 +683,11 @@ Other Outputs
 ``TORTOISE``
 ============
 
-The TORTOISE :footcite:p:`tortoisev3` software can calculate Tensor and MAPMRI fits,
-along with their many associated scalar maps. This workflow only produces scalar maps.
+The TORTOISE v4 :footcite:p:`tortoisev4` workflow fits a diffusion tensor with
+weighted linear least squares and uses it to initialize MAPMRI. It produces
+scalar maps, the fitted tensor, a directionally encoded color map, eigenvectors,
+and eigenvalues. See :ref:`tortoise_restore` for an opt-in robust tensor fit with a
+QSIPrep noise standard deviation map.
 
 Scalar Maps
 -----------

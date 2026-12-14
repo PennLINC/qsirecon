@@ -60,6 +60,8 @@ class QSIPrepDWIIngressOutputSpec(TraitedSpec):
     confounds_file = File(exists=True)
     dwi_file = File(exists=True)
     local_bvec_file = File()
+    noise_map = File(exists=True, desc='QSIPrep noise standard deviation map on the DWI grid')
+    noise_map_json = File(exists=True, desc='JSON sidecar for the noise standard deviation map')
     mask_file = File()
     dwi_ref = File(exists=True)
     qc_file = File(exists=True)
@@ -85,6 +87,12 @@ class QSIPrepDWIIngress(SimpleInterface):
         self._get_if_exists('local_bvec_file', op.join(out_root, fname[:-3] + 'bvec.nii*'))
         self._get_if_exists('b_file', op.join(out_root, fname + '.b'))
         self._get_if_exists('mask_file', op.join(out_root, fname[:-11] + 'brain_mask.nii*'))
+        if fname.endswith('_desc-preproc_dwi'):
+            prefix = fname.removesuffix('_desc-preproc_dwi')
+            noise_stem = op.join(out_root, prefix + '_stat-std_desc-noise_dwimap')
+            self._get_if_exists('noise_map', noise_stem + '.nii*')
+            if 'noise_map' in self._results:
+                self._get_if_exists('noise_map_json', noise_stem + '.json')
         # QSIPrep >= 27 names the reference after the series it accompanies
         # (..._desc-preproc_dwiref.nii.gz), so it cannot collide with the
         # subject-level dwiref template. Older derivatives dropped the desc.
