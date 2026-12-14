@@ -28,10 +28,14 @@ FROM pennlinc/qsiprep-drbuddi:${TAG_TORTOISE} AS build_tortoise
 FROM rust:1.96.0-bullseye AS build_trx_shape
 ARG REV_TRX_SHAPE
 # The pinned HDF5 source needs CMake >= 3.26, newer than Bullseye provides.
-RUN apt-get update && apt-get install -y --no-install-recommends python3-venv zlib1g-dev \
-    && python3 -m venv /opt/trx-shape-build \
-    && /opt/trx-shape-build/bin/pip install --no-cache-dir cmake==3.31.6
-ENV PATH="/opt/trx-shape-build/bin:$PATH"
+ARG CMAKE_SHA256=5a1133ff103c71eb5120e2cc3de922733e7d8a26a98ae716397e8676adb367bf
+RUN curl -fsSL -o /tmp/cmake.tar.gz \
+       https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz \
+    && echo "${CMAKE_SHA256}  /tmp/cmake.tar.gz" | sha256sum -c - \
+    && mkdir -p /opt/cmake \
+    && tar -xzf /tmp/cmake.tar.gz -C /opt/cmake --strip-components=1 \
+    && rm /tmp/cmake.tar.gz
+ENV PATH="/opt/cmake/bin:$PATH"
 RUN cargo install --locked --git https://github.com/PennLINC/trx-shape.git \
     --rev "${REV_TRX_SHAPE}" --root /opt/trx-shape
 
