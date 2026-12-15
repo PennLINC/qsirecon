@@ -378,6 +378,48 @@ native space.
 The tensor components from DSI Studio (``param-txx`` to ``param-tzz``) are also only written
 in subject native space, because warping them separately would not rotate the tensor.
 
+.. _bundle_shape:
+
+Measuring bundle shape
+----------------------
+
+Bundle shape is measured by default in ``dsi_studio_autotrack``, ``ss3t_fod_autotrack``,
+the pyAFQ tractometry presets, and ``mrtrix_multishell_msmt_tractseg``. In a custom spec,
+add a ``bundle_shape`` node and set ``input`` to the name of the tractography node.
+The shape node inherits the tractography node's ``qsirecon_suffix``, which must be set
+on the tractography node. The built-in ``dsi_studio_autotrack`` spec uses this configuration.
+
+.. code-block:: yaml
+
+  - action: bundle_shape
+    input: autotrackgqi
+    name: bundle_shape
+    software: qsirecon
+
+The table and its JSON sidecar are written to the tractography workflow's derivative
+dataset, under the same subject and session ``dwi/`` directory. With the example node
+name, the files end in ``_desc-bundleshape_bundlestats.tsv`` and
+``_desc-bundleshape_bundlestats.json``. Each row contains the original bundle name,
+the alphanumeric ``bundle_label``, the number of streamlines, and the whole-bundle measures.
+For DSI Studio and TractSeg, ``bundle_label`` matches the ``bundle-<label>`` entity in the
+streamline filename. The table omits bundles for which these workflows produce no tractogram.
+If the tracking workflow produces no bundles, the table contains only the header.
+Undefined measures are written as ``n/a``. If trx-shape fails on an individual bundle or
+returns invalid output, QSIRecon logs the error and records the bundle's streamline count
+with ``n/a`` measures. If every bundle with streamlines fails, the shape node raises an error.
+
+The measures come from trx-shape :footcite:p:`trxshape`, which implements Fang-Cheng
+Yeh's shape descriptors :footcite:p:`autotrack` and uses Scilpy conventions for span and
+endpoint radius and irregularity :footcite:p:`scilpy`. trx-shape estimates volume and
+surface area on a fixed, world-aligned grid. The trx-shape CLI uses a fixed profile raster
+spacing of 1 mm. The JSON records the estimator settings,
+column definitions, units, software version, and references. The first streamline orients
+each bundle's centroid, so ``start``, ``end``, and the ordering of quarters may vary
+across scans of the same anatomical bundle. DSI Studio's AutoTrack CSV continues to be
+available alongside the trx-shape TSV.
+
+QSIRecon container images that include this workflow ship with ``trx-shape``.
+
 .. _scalars_to_bundles:
 
 Mapping scalar data to bundles
