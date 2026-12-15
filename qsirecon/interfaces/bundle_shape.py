@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 
 import nibabel as nb
 import numpy as np
+from nipype import logging
 from nipype.interfaces.base import (
     BaseInterfaceInputSpec,
     File,
@@ -20,6 +21,10 @@ from nipype.interfaces.base import (
     traits,
 )
 
+from ..utils.misc import remove_non_alphanumeric
+
+LOGGER = logging.getLogger('nipype.interface')
+
 _REFERENCES = [
     'https://github.com/PennLINC/trx-shape',
     'https://doi.org/10.1016/j.neuroimage.2020.117329',
@@ -27,8 +32,8 @@ _REFERENCES = [
     'https://scilpy.readthedocs.io/en/latest/scripts/scil_bundle_shape_measures.html',
 ]
 
-# Pass the estimator settings explicitly so they match the sidecar.
-_SETTINGS = {
+# Pass the estimator settings explicitly so they match the sidecar and methods text.
+TRX_SHAPE_SETTINGS = {
     'step': 0.5,
     'nodes': 100,
     'voxel': 1.0,
@@ -40,6 +45,10 @@ _SETTINGS = {
 
 _COLUMNS = {
     'bundle': 'Bundle name as assigned by the source tractography workflow.',
+    'bundle_label': (
+        'Alphanumeric bundle name that matches the BIDS bundle entity in per-bundle '
+        'streamline filenames.'
+    ),
     'n_streamlines': 'Number of streamlines in the input bundle.',
     'mean_length_mm': 'Mean polyline length of the original streamlines.',
     'median_length_mm': 'Median polyline length of the original streamlines.',
@@ -79,16 +88,15 @@ for _end in ('start', 'end'):
 class _BundleShapeInputSpec(BaseInterfaceInputSpec):
     tck_files = InputMultiObject(File(exists=True), desc='per-bundle TCK tractograms')
     bundle_names = InputMultiObject(
-        traits.Str(), desc='names corresponding to the TCK tractograms'
+        traits.Str(),
+        desc='names corresponding to the TCK tractograms',
     )
     bundle_tractogram = File(exists=True, desc='segmented pyAFQ TRK or TRX with companion JSON')
 
 
 class _BundleShapeOutputSpec(TraitedSpec):
     out_file = File(exists=True, desc='whole-bundle shape metrics TSV')
-    metadata = traits.Dict(
-        desc='shape metrics column definitions, estimator settings and citations'
-    )
+    metadata = traits.Dict(desc='column definitions, estimator settings, and citations')
 
 
 class BundleShape(SimpleInterface):
@@ -105,45 +113,65 @@ class BundleShape(SimpleInterface):
             raise ValueError('Bundle shape metrics require one unique name per TCK file.')
 
         env = {**os.environ, 'RAYON_NUM_THREADS': '1'}
-        version = (
-            subprocess.run(
-                [self._cmd, '--version'], check=True, capture_output=True, text=True, env=env
-            )
-            .stdout.strip()
-            .removeprefix(f'{self._cmd} ')
+        version_result = subprocess.run(
+            [self._cmd, '--version'],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
         )
+        version = version_result.stdout.strip().removeprefix(f'{self._cmd} ')
 
         out_file = Path(runtime.cwd) / 'bundle_shape.tsv'
-        with (
-            TemporaryDirectory(dir=runtime.cwd) as tmp_dir,
-            out_file.open('w', newline='') as fobj,
-        ):
-            writer = csv.DictWriter(
-                fobj,
-                fieldnames=_COLUMNS,
-                delimiter='\t',
-                lineterminator='\n',
-                extrasaction='ignore',
-                restval='n/a',
-            )
-            writer.writeheader()
+        with TemporaryDirectory(dir=runtime.cwd) as tmp_dir:
+            work_dir = Path(tmp_dir)
             if isdefined(self.inputs.bundle_tractogram):
-                bundles = _pyafq_bundles(self.inputs.bundle_tractogram, Path(tmp_dir))
+                bundles = _pyafq_bundles(self.inputs.bundle_tractogram, work_dir)
             else:
                 bundles = (
-                    (name, path if _has_streamlines(path) else None)
+                    (name, path, _streamline_count(path))
                     for name, path in zip(names, tck_files, strict=True)
                 )
 
-            with closing(bundles):
-                for name, tck_file in bundles:
-                    measures = (
-                        self._measure_bundle(name, tck_file, env)
-                        if tck_file is not None
-                        else {'n_streamlines': 0}
-                    )
+            measured = failed = 0
+            last_error = None
+            table_file = work_dir / out_file.name
+            with table_file.open('w', newline='') as fobj, closing(bundles):
+                writer = csv.DictWriter(
+                    fobj,
+                    fieldnames=_COLUMNS,
+                    delimiter='\t',
+                    lineterminator='\n',
+                    extrasaction='ignore',
+                    restval='n/a',
+                )
+                writer.writeheader()
+                for name, tck_file, n_streamlines in bundles:
+                    measures = {}
+                    if n_streamlines:
+                        try:
+                            measures = self._measure_bundle(name, tck_file, env)
+                        except RuntimeError as exc:
+                            LOGGER.warning('%s', exc)
+                            last_error = exc
+                            failed += 1
+                        else:
+                            measured += 1
+
                     row = {key: value for key, value in measures.items() if value is not None}
-                    writer.writerow({'bundle': name, **row})
+                    row.update(
+                        bundle=name,
+                        bundle_label=remove_non_alphanumeric(name),
+                        n_streamlines=n_streamlines,
+                    )
+                    writer.writerow(row)
+
+            if failed and not measured:
+                raise RuntimeError(
+                    f'trx-shape failed for all {failed} nonempty bundles. {last_error}'
+                ) from last_error
+
+            table_file.replace(out_file)
 
         self._results['out_file'] = str(out_file)
         self._results['metadata'] = _metadata(version)
@@ -151,25 +179,41 @@ class BundleShape(SimpleInterface):
 
     def _measure_bundle(self, name, tck_file, env):
         command = [self._cmd, 'shape', str(tck_file)]
-        for key, value in _SETTINGS.items():
+        for key, value in TRX_SHAPE_SETTINGS.items():
             command.extend([f'--{key}', str(value)])
         result = subprocess.run(command, capture_output=True, text=True, env=env, check=False)
         if result.returncode:
-            raise RuntimeError(f'trx-shape failed for bundle {name!r}: {result.stderr.strip()}')
+            raise RuntimeError(
+                f'trx-shape failed for bundle {name!r} (exit status {result.returncode}): '
+                f'{result.stderr.strip()}'
+            )
 
-        metrics = json.loads(result.stdout)
-        for i, volume in enumerate(metrics['quarter_volumes_mm3'], start=1):
-            metrics[f'quarter_{i}_volume_mm3'] = volume
-        for region in metrics['end_regions']:
-            for key in _END_COLUMNS:
-                metrics[f'{region["end"]}_{key}'] = region[key]
+        try:
+            metrics = json.loads(result.stdout)
+            quarter_volumes = metrics['quarter_volumes_mm3']
+            end_regions = metrics['end_regions']
+            if not isinstance(quarter_volumes, list) or not isinstance(end_regions, list):
+                raise TypeError('Expected lists for quarter_volumes_mm3 and end_regions.')
+
+            for i, volume in enumerate(quarter_volumes, start=1):
+                metrics[f'quarter_{i}_volume_mm3'] = volume
+
+            for region in end_regions:
+                end = region['end']
+                for key in _END_COLUMNS:
+                    metrics[f'{end}_{key}'] = region[key]
+        except (json.JSONDecodeError, KeyError, TypeError) as exc:
+            raise RuntimeError(
+                f'trx-shape returned invalid output for bundle {name!r}: {exc}'
+            ) from exc
+
         return metrics
 
 
-def _has_streamlines(path):
+def _streamline_count(path):
     tck = nb.streamlines.load(path, lazy_load=True)
     count = tck.header.get('count')
-    return int(count) > 0 if count is not None else next(iter(tck.streamlines), None) is not None
+    return int(count) if count is not None else sum(1 for _ in tck.streamlines)
 
 
 def _pyafq_bundles(path, work_dir):
@@ -181,12 +225,12 @@ def _pyafq_bundles(path, work_dir):
         tck_file = work_dir / 'bundle.tck'
         for name in sorted(segmented.bundle_names):
             streamlines = segmented.get_bundle(name).streamlines
-            if len(streamlines):
+            n_streamlines = len(streamlines)
+            if n_streamlines:
                 tractogram = nb.streamlines.Tractogram(streamlines, affine_to_rasmm=np.eye(4))
                 nb.streamlines.save(tractogram, str(tck_file))
-                yield name, tck_file
-            else:
-                yield name, None
+
+            yield name, tck_file, n_streamlines
     finally:
         if isinstance(segmented, SegmentedTRX):
             segmented.sft.close()
@@ -204,13 +248,17 @@ def _metadata(version):
         'SoftwareVersion': version,
         'ReferencesAndLinks': _REFERENCES,
         'Parameters': {
-            'ResamplingStep': {'Value': _SETTINGS['step'], 'Units': 'mm'},
-            'CentroidNodes': _SETTINGS['nodes'],
-            'DensityGridSpacing': {'Value': _SETTINGS['voxel'], 'Units': 'mm'},
-            'GaussianSigma': {'Value': _SETTINGS['sigma'], 'Units': 'mm'},
-            'DensityThresholdFraction': _SETTINGS['threshold'],
-            'MinimumComponentVolume': {'Value': _SETTINGS['min-component'], 'Units': 'mm^3'},
-            'EndpointRasterSpacing': {'Value': _SETTINGS['end-cell'], 'Units': 'mm'},
+            'ResamplingStep': {'Value': TRX_SHAPE_SETTINGS['step'], 'Units': 'mm'},
+            'CentroidNodes': TRX_SHAPE_SETTINGS['nodes'],
+            'DensityGridSpacing': {'Value': TRX_SHAPE_SETTINGS['voxel'], 'Units': 'mm'},
+            'GaussianSigma': {'Value': TRX_SHAPE_SETTINGS['sigma'], 'Units': 'mm'},
+            'DensityThresholdFraction': TRX_SHAPE_SETTINGS['threshold'],
+            'MinimumComponentVolume': {
+                'Value': TRX_SHAPE_SETTINGS['min-component'],
+                'Units': 'mm^3',
+            },
+            'EndpointRasterSpacing': {'Value': TRX_SHAPE_SETTINGS['end-cell'], 'Units': 'mm'},
+            # The pinned trx-shape CLI fixes profile spacing at 1 mm.
             'ProfileRasterSpacing': {'Value': 1.0, 'Units': 'mm'},
         },
     }

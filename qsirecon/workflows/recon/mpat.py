@@ -8,13 +8,14 @@ MPAT bundle tractography
 
 import nipype.interfaces.utility as niu
 import nipype.pipeline.engine as pe
+from niworkflows.engine.workflows import LiterateWorkflow as Workflow
 
 from ... import config
 from ...interfaces.bids import DerivativesDataSink
 from ...interfaces.interchange import recon_workflow_input_fields
 from ...interfaces.mpat import MPATDerivativesDataSink, MPATRecon
 from ...utils.bids import clean_datasinks
-from .pyafq import _parse_qsirecon_params_dict
+from .pyafq import _describe_afq_settings, _parse_qsirecon_params_dict
 
 # Settings of mpat.run() that a recon spec may set in its "mpat" section.
 # n_proc comes from --omp-nthreads, and max_mem from --mem unless the spec sets it.
@@ -129,7 +130,7 @@ def init_mpat_wf(inputs_dict, name='mpat', qsirecon_suffix='', params={}):
 
     afq_kwargs = _parse_qsirecon_params_dict(params.get('pyafq') or {})
 
-    workflow = pe.Workflow(name=name)
+    workflow = Workflow(name=name)
     inputnode = pe.Node(
         niu.IdentityInterface(fields=recon_workflow_input_fields),
         name='inputnode',
@@ -191,8 +192,8 @@ def init_mpat_wf(inputs_dict, name='mpat', qsirecon_suffix='', params={}):
         f'[@mittens] with {odf} transitions and a maximum turn of {run.angle:g} degrees '
         'per one-voxel hop. '
         'The fiber orientation distributions, white matter/gray matter interface seeds, '
-        f'and bundle definitions came from pyAFQ [@pyafq; @pyafq2] with the settings '
-        f'{afq_kwargs!s}, using {tissue_source}. '
+        f'and bundle definitions came from pyAFQ [@pyafq; @pyafq2] with '
+        f'{_describe_afq_settings(afq_kwargs)}, using {tissue_source}. '
         'Walkers moved through voxels where the white matter partial volume exceeded 0.4, '
         f'and solves stopped when the remaining walker mass fell below {run.tol:g}.'
     )

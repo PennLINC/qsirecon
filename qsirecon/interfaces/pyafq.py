@@ -68,7 +68,9 @@ class PyAFQInputSpec(PyAFQBaseInputSpec):
         desc='name of a single pyAFQ output to export, or "all" to export everything',
     )
     export_bundle_tractogram = traits.Bool(
-        False, usedefault=True, desc='export the segmented tractogram for downstream shape metrics'
+        False,
+        usedefault=True,
+        desc='export the segmented tractogram for downstream shape metrics',
     )
 
 

@@ -46,17 +46,19 @@ OUTPUT_DESCRIPTIONS = {
     ),
     'TOM': 'tract orientation maps (TOMs; @tractseg_tom)',
 }
+TRACKING_PARAMS = {
+    'tracking_algorithm',
+    'nr_fibers',
+    'tracking_dilation',
+    'bundles',
+}
 ALLOWED_PARAMS = {
     'output_types',
     'tract_definition',
     'get_probabilities',
     'tom_dilation',
     'do_tracking',
-    'tracking_algorithm',
-    'nr_fibers',
-    'tracking_dilation',
-    'bundles',
-}
+} | TRACKING_PARAMS
 
 
 def _check_params(params):
@@ -121,6 +123,10 @@ def _check_params(params):
                 '"endings_segmentation", and "TOM" in "output_types" '
                 f'(missing: {", ".join(missing_for_tracking)}).'
             )
+    elif tracking_params := sorted(TRACKING_PARAMS.intersection(params)):
+        raise ValueError(
+            f'TractSeg requires "do_tracking: true" when setting {", ".join(tracking_params)}.'
+        )
 
     tracking_algorithm = params.get('tracking_algorithm', 'prob')
     if tracking_algorithm not in TRACTSEG_TRACKING_ALGORITHMS:
@@ -226,7 +232,8 @@ def init_tractseg_wf(inputs_dict, name='tractseg', qsirecon_suffix='', params={}
             Set to 0 to use the original bundle masks.
         do_tracking: bool
             Run bundle-specific tractography from segmentations, endings, and TOMs.
-            Requires all three output types. The default is false.
+            Requires all three output types. The default is false. Set to true when specifying
+            tracking options.
         tracking_algorithm: str
             ``prob`` (TractSeg probabilistic tracking, default) or ``det`` (MRtrix FACT).
         nr_fibers: int
@@ -442,8 +449,5 @@ def init_tractseg_wf(inputs_dict, name='tractseg', qsirecon_suffix='', params={}
                 (clean_bundle_names, ds_tckfiles, [('bundle', 'bundle')]),
                 (run_tracking, ds_tckfiles, [('tck_files', 'in_file')]),
             ])  # fmt:skip
-    else:
-        outputnode.inputs.tck_files = []
-        outputnode.inputs.bundle_names = []
 
     return clean_datasinks(workflow, qsirecon_suffix)
