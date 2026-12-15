@@ -4,6 +4,7 @@ import csv
 import json
 from pathlib import Path
 from shutil import which
+from subprocess import CompletedProcess
 
 import nibabel as nb
 import numpy as np
@@ -12,6 +13,7 @@ from dipy.io.stateful_tractogram import Space, StatefulTractogram
 from dipy.io.streamline import save_tractogram
 
 from qsirecon import config
+from qsirecon.interfaces.bundle_shape import BundleShape
 from qsirecon.workflows.base import _load_recon_spec
 from qsirecon.workflows.recon.build_workflow import init_dwi_recon_workflow
 from qsirecon.workflows.recon.bundle_shape import init_bundle_shape_wf
@@ -67,7 +69,8 @@ def test_bundle_shape_spec(tmp_path, monkeypatch, preset, source, suffix, fields
 
 @pytest.mark.skipif(which('trx-shape') is None, reason='requires the trx-shape executable')
 @pytest.mark.parametrize(
-    ('extension', 'n_bundles'), [('tck', 1), ('tck', 2), ('trk', 2), ('trx', 2)]
+    ('extension', 'n_bundles'),
+    [('tck', 1), ('tck', 2), ('trk', 2), ('trx', 2)],
 )
 def test_bundle_shape_derivative(tmp_path, monkeypatch, extension, n_bundles):
     monkeypatch.setattr(config.execution, 'output_dir', tmp_path)
@@ -101,6 +104,7 @@ def test_bundle_shape_derivative(tmp_path, monkeypatch, extension, n_bundles):
     with tsv.open() as fobj:
         rows = list(csv.DictReader(fobj, delimiter='\t'))
     assert [row['bundle'] for row in rows] == names
+    assert [row['bundle_label'] for row in rows] == ['AFleft', 'RightAF'][:n_bundles]
     first = rows[0]
     assert int(first['n_streamlines']) == 3
     assert float(first['mean_length_mm']) == pytest.approx(20)
@@ -112,12 +116,50 @@ def test_bundle_shape_derivative(tmp_path, monkeypatch, extension, n_bundles):
         if extension == 'tck':
             assert rows[1]['mean_length_mm'] == 'n/a'
     metadata = json.loads(tsv.with_suffix('.json').read_text())
+    assert metadata['bundle_label']['Description']
     assert metadata['n_streamlines']['Description']
     assert metadata['mean_length_mm']['Units'] == 'mm'
     assert metadata['volume_mm3']['Units'] == 'mm^3'
     assert metadata['SoftwareVersion']
     assert 'https://doi.org/10.1016/j.neuroimage.2020.117329' in metadata['ReferencesAndLinks']
     assert 'https://doi.org/10.52294/001c.154022' in metadata['ReferencesAndLinks']
+
+
+def test_failed_shape_measurement_keeps_bundle_row(tmp_path, monkeypatch, caplog):
+    failed_file = tmp_path / 'failed.tck'
+    good_file = tmp_path / 'good.tck'
+    points = np.array([[0, 0, 0], [10, 0, 0]], dtype=np.float32)
+    for path, streamlines in ((failed_file, [points, points]), (good_file, [points])):
+        tractogram = nb.streamlines.Tractogram(streamlines, affine_to_rasmm=np.eye(4))
+        nb.streamlines.save(tractogram, path)
+
+    def fake_run(command, **kwargs):
+        if command[1] == '--version':
+            return CompletedProcess(command, 0, stdout='trx-shape 0.1.0\n')
+        if command[2] == str(failed_file):
+            return CompletedProcess(command, 1, stderr='cannot measure this bundle')
+        return CompletedProcess(
+            command,
+            0,
+            stdout=json.dumps(
+                {'mean_length_mm': 10, 'quarter_volumes_mm3': [], 'end_regions': []}
+            ),
+        )
+
+    monkeypatch.setattr('qsirecon.interfaces.bundle_shape.subprocess.run', fake_run)
+    result = BundleShape(
+        bundle_names=['Failed_bundle', 'Good_bundle'],
+        tck_files=[str(failed_file), str(good_file)],
+    ).run(cwd=tmp_path)
+    with Path(result.outputs.out_file).open() as fobj:
+        rows = list(csv.DictReader(fobj, delimiter='\t'))
+
+    assert [(row['bundle'], row['n_streamlines'], row['mean_length_mm']) for row in rows] == [
+        ('Failed_bundle', '2', 'n/a'),
+        ('Good_bundle', '1', '10'),
+    ]
+    assert "trx-shape failed for bundle 'Failed_bundle' (exit status 1): " in caplog.text
+    assert 'cannot measure this bundle' in caplog.text
 
 
 def _save_pyafq_bundles(tmp_path, names, streamlines, extension):

@@ -128,6 +128,7 @@ def _check_bundle_shape_input(workflow, node_spec, upstream_spec):
     if 'bundle_tractogram' in fields:
         workflow.get_node(f'{input_name}.run_afq').inputs.export_bundle_tractogram = True
         return
+
     if {'tck_files', 'bundle_names'} <= fields.keys() and (
         upstream_spec.get('software') != 'TractSeg'
         or f'{input_name}.run_tracking' in workflow.list_node_names()

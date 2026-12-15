@@ -400,13 +400,18 @@ The table and its JSON sidecar are written to the tractography workflow's deriva
 dataset, under the same subject and session ``dwi/`` directory. With the example node
 name, the files end in ``_desc-bundleshape_bundlestats.tsv`` and
 ``_desc-bundleshape_bundlestats.json``. Each row contains the original bundle name,
-the number of streamlines, and the whole-bundle measures. Undefined values are written
-as ``n/a``. If tracking produces no bundle files, the table contains only the header.
+the alphanumeric ``bundle_label``, the number of streamlines, and the whole-bundle measures.
+For DSI Studio and TractSeg, ``bundle_label`` matches the ``bundle-<label>`` entity in the
+streamline filename. The table omits bundles for which these workflows produce no tractogram.
+If the tracking workflow produces no bundles, the table contains only the header.
+Undefined measures are written as ``n/a``. If trx-shape fails on an individual bundle,
+QSIRecon logs the error and records the bundle's streamline count with ``n/a`` measures.
 
 The measures come from trx-shape :footcite:p:`trxshape`, which implements Fang-Cheng
 Yeh's shape descriptors :footcite:p:`autotrack` and uses Scilpy conventions for span and
 endpoint radius and irregularity :footcite:p:`scilpy`. trx-shape estimates volume and
-surface area on a fixed, world-aligned grid. The JSON records the estimator settings,
+surface area on a fixed, world-aligned grid. The trx-shape CLI uses a fixed profile raster
+spacing of 1 mm. The JSON records the estimator settings,
 column definitions, units, software version, and references. The first streamline orients
 each bundle's centroid, so ``start``, ``end``, and the ordering of quarters may vary
 across scans of the same anatomical bundle. DSI Studio's AutoTrack CSV continues to be
