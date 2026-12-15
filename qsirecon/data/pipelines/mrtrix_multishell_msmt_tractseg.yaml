@@ -32,8 +32,6 @@ nodes:
         tract_definition: TractQuerier+
         get_probabilities: false
         do_tracking: true
-        tracking_algorithm: prob
-        nr_fibers: 2000
     qsirecon_suffix: TractSeg
     software: TractSeg
 space: T1w
