@@ -48,17 +48,16 @@ def tractseg_config(tmp_path, monkeypatch):
 
 
 def test_check_params_defaults():
-    """All three outputs and tracking on TractQuerier+ bundles are the default."""
+    """By default, only the two segmentations run on TractQuerier+ bundles."""
     assert _check_params({}) == {
-        'output_types': ['tract_segmentation', 'endings_segmentation', 'TOM'],
+        'output_types': ['tract_segmentation', 'endings_segmentation'],
         'tract_definition': 'TractQuerier+',
         'get_probabilities': False,
         'tom_dilation': 1,
-        'do_tracking': True,
+        'do_tracking': False,
         'tracking_algorithm': 'prob',
         'nr_fibers': 2000,
         'tracking_dilation': 0,
-        'filter_by_endpoints': True,
         'bundles': None,
     }
     xtract = _check_params({'output_types': 'tract_segmentation', 'tract_definition': 'xtract'})
@@ -86,7 +85,7 @@ def test_check_params_defaults():
         ({'tracking_algorithm': 'iFOD2'}, 'tracking_algorithm'),
         ({'nr_fibers': 0}, 'nr_fibers'),
         ({'tracking_dilation': -1}, 'tracking_dilation'),
-        ({'filter_by_endpoints': 'yes'}, 'filter_by_endpoints'),
+        ({'filter_by_endpoints': False}, 'Unknown TractSeg parameters: filter_by_endpoints'),
         ({'bundles': []}, 'bundles'),
         ({'threshold': 0.3}, 'Unknown TractSeg parameters: threshold'),
     ],
@@ -104,7 +103,11 @@ def test_init_tractseg_wf(tractseg_config, get_probabilities):
         {},
         name='tractseg',
         qsirecon_suffix='TractSeg',
-        params={'get_probabilities': get_probabilities},
+        params={
+            'output_types': ['tract_segmentation', 'endings_segmentation', 'TOM'],
+            'do_tracking': True,
+            'get_probabilities': get_probabilities,
+        },
     )
     nodes = set(workflow.list_node_names())
     assert {
@@ -149,18 +152,27 @@ def test_init_tractseg_wf(tractseg_config, get_probabilities):
     _check_bundle_map_input(parent, {'name': 'bundle_means', 'input': 'tractseg'})
 
 
-def test_init_tractseg_wf_no_tracking(tractseg_config):
-    """Disabling tracking omits run_tracking and ds_tckfiles."""
+@pytest.mark.parametrize('include_tom', [False, True])
+def test_init_tractseg_wf_no_tracking(tractseg_config, include_tom):
+    """Tracking requires an explicit opt-in, including when TOMs are requested."""
+    params = {}
+    if include_tom:
+        params['output_types'] = ['tract_segmentation', 'endings_segmentation', 'TOM']
+
     workflow = init_tractseg_wf(
         {},
         name='tractseg',
         qsirecon_suffix='TractSeg',
-        params={'do_tracking': False},
+        params=params,
     )
     nodes = set(workflow.list_node_names())
-    assert 'run_TOM' in nodes
+    assert {'run_tract_segmentation', 'run_endings_segmentation'} <= nodes
+    assert ('run_TOM' in nodes) is include_tom
     assert 'run_tracking' not in nodes
     assert 'ds_tckfiles' not in nodes
+    outputs = workflow.get_node('outputnode').outputs.get()
+    assert 'tck_files' not in outputs
+    assert 'bundle_names' not in outputs
 
 
 def test_init_tractseg_wf_sloppy(tractseg_config, monkeypatch):
@@ -170,6 +182,10 @@ def test_init_tractseg_wf_sloppy(tractseg_config, monkeypatch):
         {},
         name='tractseg',
         qsirecon_suffix='TractSeg',
+        params={
+            'output_types': ['tract_segmentation', 'endings_segmentation', 'TOM'],
+            'do_tracking': True,
+        },
     )
     run_tracking = workflow.get_node('run_tracking')
     assert run_tracking.inputs.bundles == ['AF_left', 'AF_right']
@@ -323,8 +339,18 @@ def test_tractseg_interface(tmp_path, monkeypatch, get_probabilities):
     json.dumps(metadata)
 
 
-def test_tractseg_tom_interface(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ('invalid_part', 'error'),
+    [
+        (None, None),
+        ('bundles', 'part bundle names do not match'),
+        ('volumes', 'Part1 returned shape'),
+    ],
+)
+def test_tractseg_tom_interface(tmp_path, monkeypatch, invalid_part, error):
     """TOM runs part-by-part in single-orientation mode and outputs 3 float32 vols per bundle."""
+    from qsirecon.interfaces import tractseg
+
     rng = np.random.default_rng(1)
     peaks = rng.random((6, 7, 8, 9), dtype=np.float32)
     peaks_file = tmp_path / 'peaks.nii.gz'
@@ -336,6 +362,14 @@ def test_tractseg_tom_interface(tmp_path, monkeypatch):
     nb.Nifti1Image(np.ones((6, 7, 8, n_bundles), dtype=np.uint8), LPS_AFFINE).to_filename(seg_file)
 
     parts_called = []
+    if invalid_part == 'bundles':
+        get_part_names = tractseg._tom_part_bundle_names
+
+        def fake_part_names(part):
+            names = get_part_names(part)
+            return [*names[:-1], names[0]] if part == 'Part1' else names
+
+        monkeypatch.setattr(tractseg, '_tom_part_bundle_names', fake_part_names)
 
     def fake_run_tractseg(data, output_type, **kwargs):
         assert output_type == 'TOM'
@@ -344,25 +378,41 @@ def test_tractseg_tom_interface(tmp_path, monkeypatch):
         assert kwargs['TOM_dilation'] == 2
         assert op.exists(op.join(kwargs['tract_segmentations_path'], f'{bundles[0]}.nii.gz'))
         parts_called.append(kwargs['peak_regression_part'])
+        if invalid_part == 'volumes':
+            return data[..., :3]
+
         # 18 bundles * 3 peak components = 54 volumes per part
-        return np.tile(data[..., :3], (1, 1, 1, 18))
+        return np.concatenate(
+            [
+                data[..., :3] + bundles.index(bundle)
+                for bundle in tractseg._tom_part_bundle_names(kwargs['peak_regression_part'])
+            ],
+            axis=3,
+        )
 
     monkeypatch.setattr('tractseg.python_api.run_tractseg', fake_run_tractseg)
     monkeypatch.chdir(tmp_path)
 
-    result = TractSeg(
+    interface = TractSeg(
         peaks_file=str(peaks_file),
         output_type='TOM',
         tract_segmentation_file=str(seg_file),
         tom_dilation=2,
         nr_cpus=2,
-    ).run()
+    )
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            interface.run()
+        return
+
+    result = interface.run()
 
     assert parts_called == ['Part1', 'Part2', 'Part3', 'Part4']
     out_img = nb.load(result.outputs.out_file)
     assert out_img.shape == (6, 7, 8, 3 * n_bundles)
     assert out_img.get_data_dtype() == np.float32
-    np.testing.assert_array_equal(np.asanyarray(out_img.dataobj)[..., :3], peaks[..., :3])
+    expected = np.concatenate([peaks[..., :3] + idx for idx in range(n_bundles)], axis=3)
+    np.testing.assert_array_equal(np.asanyarray(out_img.dataobj), expected)
     assert 'Probabilities' not in result.outputs.metadata
     assert result.outputs.metadata['BundleNames'] == bundles
     json.dumps(result.outputs.metadata)
@@ -378,8 +428,13 @@ def test_tractseg_tracking_interface(tmp_path, monkeypatch):
     endings_file = tmp_path / 'endings.nii.gz'
     tom_file = tmp_path / 'tom.nii.gz'
     nb.Nifti1Image(np.zeros((4, 4, 4, 9), dtype=np.float32), LPS_AFFINE).to_filename(peaks_file)
-    nb.Nifti1Image(np.ones((4, 4, 4, 2), dtype=np.uint8), LPS_AFFINE).to_filename(seg_file)
-    nb.Nifti1Image(np.ones((4, 4, 4, 4), dtype=np.uint8), LPS_AFFINE).to_filename(endings_file)
+    seg_probs = np.full((4, 4, 4, 2), 0.25, dtype=np.float32)
+    seg_probs[1:3, 1:3, 1:3, :] = 0.5
+    nb.Nifti1Image(seg_probs, LPS_AFFINE).to_filename(seg_file)
+    endings_probs = np.full((4, 4, 4, 4), 0.25, dtype=np.float32)
+    endings_probs[1, 1, 1, ::2] = 0.5
+    endings_probs[2, 2, 2, 1::2] = 0.75
+    nb.Nifti1Image(endings_probs, LPS_AFFINE).to_filename(endings_file)
     nb.Nifti1Image(np.ones((4, 4, 4, 6), dtype=np.float32), LPS_AFFINE).to_filename(tom_file)
 
     calls = []
@@ -408,6 +463,9 @@ def test_tractseg_tracking_interface(tmp_path, monkeypatch):
     assert calls[0][0] == (4, 4, 4, 3)
     assert calls[0][1]['max_nr_fibers'] == 500
     assert calls[0][1]['spacing'] == pytest.approx(2.0)
+    assert np.count_nonzero(calls[0][1]['bundle_mask']) == 8
+    assert np.count_nonzero(calls[0][1]['start_mask']) == 1
+    assert np.count_nonzero(calls[0][1]['end_mask']) == 1
     # Empty AF_right is excluded so BundleMapper won't receive an empty tractogram.
     # Nipype OutputMultiObject unwraps a single-element list to a scalar.
     assert result.outputs.bundle_names == 'AF_left'
@@ -491,6 +549,21 @@ def test_mask_and_normalize_peaks_in_place(tmp_path):
     np.testing.assert_array_equal(actual, expected)
 
 
+def test_mask_and_normalize_peaks_without_dilation(tmp_path):
+    """Zero TOM dilation uses the original mask and still normalizes the peaks."""
+    from qsirecon.interfaces.tractseg import _mask_and_normalize_peaks_in_place
+
+    mask = np.zeros((3, 3, 3), dtype=np.uint8)
+    mask[1, 1, 1] = 1
+    nb.Nifti1Image(mask, LPS_AFFINE).to_filename(tmp_path / 'AF_left.nii.gz')
+
+    peaks = np.ones((3, 3, 3, 3), dtype=np.float32)
+    actual = _mask_and_normalize_peaks_in_place(peaks, str(tmp_path), ['AF_left'], dilation=0)
+    expected = np.zeros_like(peaks)
+    expected[1, 1, 1] = 1 / np.sqrt(3)
+    np.testing.assert_allclose(actual, expected)
+
+
 @pytest.mark.parametrize('probs', [False, True])
 def test_predict_mean_of_3_directions(monkeypatch, probs):
     """The running-sum merge gives exactly what TractSeg's own merge gives."""
@@ -543,6 +616,7 @@ def test_tractseg_tracking_det_and_bundles(tmp_path, monkeypatch):
     nb.Nifti1Image(np.ones((4, 4, 4, 6), dtype=np.float32), LPS_AFFINE).to_filename(tom_file)
 
     def fake_track(bundle, input_file, output_dir, **kwargs):
+        assert kwargs['filter_by_endpoints'] is True
         out_dir = op.join(output_dir, kwargs['tracking_folder'])
         os.makedirs(out_dir, exist_ok=True)
         streamlines = (

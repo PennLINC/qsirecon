@@ -137,8 +137,9 @@ def _mask_and_normalize_peaks_in_place(peaks, tract_seg_path, bundles, dilation,
 
     Replaces ``tractseg.libs.peak_utils.mask_and_normalize_peaks``, which processes bundles in
     parallel and then stacks, transposes, and reshapes the results, making three extra copies of
-    the TOMs (about 6 GB for 18 bundles on a 1.25 mm grid). Processing each bundle in place is
-    bit-identical and lowers peak TOM memory from ~10.1 GB to ~7.9 GB at 1.25 mm.
+    the TOMs (about 6 GB for 18 bundles on a 1.25 mm grid). Processing each bundle in place
+    lowers peak TOM memory from ~10.1 GB to ~7.9 GB at 1.25 mm. Results are bit-identical for
+    positive dilation values. A value of zero uses the original mask.
     """
     from scipy.ndimage import binary_dilation
     from tractseg.libs import img_utils, peak_utils
@@ -146,7 +147,9 @@ def _mask_and_normalize_peaks_in_place(peaks, tract_seg_path, bundles, dilation,
     for idx, bundle in enumerate(bundles):
         img = nb.load(op.join(tract_seg_path, f'{bundle}.nii.gz'))
         mask, _ = img_utils.flip_axis_to_match_MNI_space(img.get_fdata(), img.affine)
-        mask = binary_dilation(mask, iterations=dilation).astype(np.uint8)
+        if dilation > 0:
+            mask = binary_dilation(mask, iterations=dilation)
+
         bundle_peaks = peaks[..., idx * 3 : idx * 3 + 3]
         bundle_peaks[mask == 0] = 0
         peaks[..., idx * 3 : idx * 3 + 3] = peak_utils.normalize_peak_to_unit_length(bundle_peaks)
@@ -242,7 +245,7 @@ def _flip_voxels(data, flip_axes):
 
 
 def _load_mask(img, volume):
-    return (np.asanyarray(img.dataobj[..., volume]) > 0).astype(np.uint8)
+    return (np.asanyarray(img.dataobj[..., volume]) >= 0.5).astype(np.uint8)
 
 
 def check_peaks_image(img):
@@ -292,6 +295,7 @@ def _split_4d_to_dir(img_file, names, out_dir, binary=False, vols_per_item=1, dt
             vol = data[..., idx]
         else:
             vol = data[..., idx * vols_per_item : (idx + 1) * vols_per_item]
+
         if binary:
             vol = (vol >= 0.5).astype(np.uint8)
         elif dtype is not None:
@@ -369,6 +373,7 @@ class TractSeg(SimpleInterface):
             raise ValueError(
                 f'TractSeg only supports "{output_type}" with the TractQuerier+ bundles.'
             )
+
         if output_type == 'TOM' and not isdefined(self.inputs.tract_segmentation_file):
             raise ValueError(
                 'TractSeg requires "tract_segmentation_file" when output_type is "TOM".'
@@ -393,6 +398,14 @@ class TractSeg(SimpleInterface):
                 # run_tractseg, and always use single_orientation=True as bin/TractSeg does.
                 # Store bundles in tract_segmentation order (not Part1..Part4 order), flipping
                 # each part back as it is stored to avoid copying the 216-volume array.
+                bundles_by_part = {part: _tom_part_bundle_names(part) for part in TOM_PARTS}
+                part_bundle_names = [name for names in bundles_by_part.values() for name in names]
+                if sorted(part_bundle_names) != sorted(bundle_names):
+                    raise RuntimeError(
+                        'TractSeg TOM part bundle names do not match the segmentation bundles.'
+                    )
+
+                bundle_indices = {bundle: idx for idx, bundle in enumerate(bundle_names)}
                 tom_kwargs = {
                     **TRACTSEG_CLI_DEFAULTS,
                     'single_orientation': True,
@@ -411,8 +424,7 @@ class TractSeg(SimpleInterface):
                         seg_dir,
                         binary=True,
                     )
-                    n_stored = 0
-                    for part in TOM_PARTS:
+                    for part, part_bundles in bundles_by_part.items():
                         part_seg = run_tractseg(
                             data,
                             output_type,
@@ -423,37 +435,31 @@ class TractSeg(SimpleInterface):
                             input_type='peaks',
                             **tom_kwargs,
                         )
+                        expected_shape = (
+                            *data.shape[:3],
+                            TOM_VOLUMES_PER_BUNDLE * len(part_bundles),
+                        )
+                        if part_seg.shape != expected_shape:
+                            raise RuntimeError(
+                                f'TractSeg TOM {part} returned shape {part_seg.shape}. '
+                                f'Expected {expected_shape}.'
+                            )
+
                         part_seg = _flip_voxels(part_seg, flip_axes)
-                        part_bundles = _tom_part_bundle_names(part)
-                        if part_seg.shape[3] == TOM_VOLUMES_PER_BUNDLE * len(part_bundles) and all(
-                            bundle in bundle_names for bundle in part_bundles
-                        ):
-                            for part_idx, bundle in enumerate(part_bundles):
-                                idx = bundle_names.index(bundle)
-                                part_slice = slice(
-                                    TOM_VOLUMES_PER_BUNDLE * part_idx,
-                                    TOM_VOLUMES_PER_BUNDLE * (part_idx + 1),
-                                )
-                                dst_slice = slice(
-                                    TOM_VOLUMES_PER_BUNDLE * idx,
-                                    TOM_VOLUMES_PER_BUNDLE * (idx + 1),
-                                )
-                                seg[..., dst_slice] = part_seg[..., part_slice].astype(
-                                    np.float32, copy=False
-                                )
-                            n_stored += part_seg.shape[3]
-                        else:
-                            n_vols = part_seg.shape[3]
-                            seg[..., n_stored : n_stored + n_vols] = part_seg.astype(
+                        for part_idx, bundle in enumerate(part_bundles):
+                            idx = bundle_indices[bundle]
+                            part_slice = slice(
+                                TOM_VOLUMES_PER_BUNDLE * part_idx,
+                                TOM_VOLUMES_PER_BUNDLE * (part_idx + 1),
+                            )
+                            dst_slice = slice(
+                                TOM_VOLUMES_PER_BUNDLE * idx,
+                                TOM_VOLUMES_PER_BUNDLE * (idx + 1),
+                            )
+                            seg[..., dst_slice] = part_seg[..., part_slice].astype(
                                 np.float32, copy=False
                             )
-                            n_stored += n_vols
                         del part_seg
-                if n_stored != TOM_VOLUMES_PER_BUNDLE * len(bundle_names):
-                    raise RuntimeError(
-                        f'TractSeg TOM returned {n_stored} volumes for {len(bundle_names)} '
-                        f'bundles (expected {TOM_VOLUMES_PER_BUNDLE * len(bundle_names)}).'
-                    )
                 dtype = np.float32
             else:
                 seg = run_tractseg(
@@ -542,11 +548,6 @@ class _TractSegTrackingInputSpec(BaseInterfaceInputSpec):
         usedefault=True,
         desc='dilation applied to bundle and endpoint masks during tracking',
     )
-    filter_by_endpoints = traits.Bool(
-        True,
-        usedefault=True,
-        desc='filter streamlines by bundle mask and endpoint masks',
-    )
     bundles = traits.List(
         traits.Str,
         desc='subset of bundle names to track (default: all bundles)',
@@ -607,10 +608,7 @@ class TractSegTracking(SimpleInterface):
                     beginnings = _flip_voxels(_load_mask(endings_img, b_idx), flip_axes)
                     endings = _flip_voxels(_load_mask(endings_img, e_idx), flip_axes)
 
-                    if not bundle_mask.any() or (
-                        self.inputs.filter_by_endpoints
-                        and (not beginnings.any() or not endings.any())
-                    ):
+                    if not (bundle_mask.any() and beginnings.any() and endings.any()):
                         LOGGER.warning(
                             'A mask of %s is empty; skipping tracking for this bundle.',
                             bundle,
@@ -628,8 +626,8 @@ class TractSegTracking(SimpleInterface):
                         _flip_voxels(tom, flip_axes),
                         max_nr_fibers=self.inputs.nr_fibers,
                         bundle_mask=bundle_mask,
-                        start_mask=beginnings if self.inputs.filter_by_endpoints else None,
-                        end_mask=endings if self.inputs.filter_by_endpoints else None,
+                        start_mask=beginnings,
+                        end_mask=endings,
                         nr_cpus=self.inputs.nr_cpus,
                         affine=flipped_affine,
                         spacing=float(zooms[0]),
@@ -681,7 +679,7 @@ class TractSegTracking(SimpleInterface):
                             tracking_on_FODs=False,
                             tracking_software='mrtrix',
                             tracking_algorithm='FACT',
-                            filter_by_endpoints=self.inputs.filter_by_endpoints,
+                            filter_by_endpoints=True,
                             output_format='tck',
                             nr_fibers=self.inputs.nr_fibers,
                             nr_cpus=self.inputs.nr_cpus,
