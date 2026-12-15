@@ -217,8 +217,9 @@ PyAFQ Outputs
 ``mrtrix_multishell_msmt_tractseg``
 ===================================
 
-This workflow segments 72 white matter bundles, and the start and end regions of each bundle,
-with TractSeg :footcite:p:`tractseg,tractseg_endings`.
+This workflow segments 72 white matter bundles, estimates the start and end regions of each
+bundle, computes tract orientation maps (TOMs) :footcite:p:`tractseg_tom`, and performs
+bundle-specific tractography with TractSeg :footcite:p:`tractseg,tractseg_endings`.
 TractSeg runs pretrained convolutional neural networks on the three largest peaks of the white
 matter FODs in each voxel.
 The FODs come from multi-shell multi-tissue CSD with ``dhollander`` response functions,
@@ -226,7 +227,8 @@ as in TractSeg's own pipeline, and are not intensity-normalized with ``mtnormali
 The FODs are written to ``qsirecon-TractSeg``, along with TractSeg's outputs.
 
 TractSeg runs on the CPU.
-Segmenting bundles takes about 5 GB of memory, and segmenting bundle ends about 9 GB,
+Segmenting bundles takes about 5 GB of memory, segmenting bundle ends about 9 GB, and
+estimating TOMs about 8 GB (run part-by-part in single-orientation mode),
 whatever the size of the data.
 TractSeg's networks were trained on Human Connectome Project data at 1.25 mm resolution.
 TractSeg's authors note that the anterior commissure and fornix are often incomplete
@@ -235,29 +237,63 @@ TractSeg needs images whose voxel axes run left-right, posterior-anterior and
 inferior-superior, as QSIPrep's outputs do. It does not need the brain to be in MNI space,
 but images more than about 23 degrees oblique are rejected, because TractSeg's networks
 were not trained on larger rotations.
+TractSeg's TOM networks were trained without rotations, so TOMs (and the tractograms built on
+them) are most accurate when the brain is aligned with the voxel axes, as in QSIPrep's
+AC-PC-aligned outputs. They degrade gradually with rotation (rotating the grid by 6, 11, and
+23 degrees changed TOM directions by a median of 2, 3, and 4.5 degrees on QSIRecon's test
+data). Like TractSeg's own tracking, bundle-specific tracking requires isotropic voxels and is
+random (not seeded), so tractograms differ between runs.
 
 The ``TractSeg`` node accepts these parameters:
 
 ``output_types``
-  ``tract_segmentation`` (bundle masks), ``endings_segmentation`` (masks of the two ends of each
-  bundle), or both (the default).
+  Any subset of ``tract_segmentation`` (bundle masks), ``endings_segmentation`` (masks of the
+  two ends of each bundle), and ``TOM`` (tract orientation maps, which require
+  ``tract_segmentation`` for masking). The default runs both segmentations.
 ``tract_definition``
   ``TractQuerier+`` (the default) or ``xtract`` :footcite:p:`xtract`.
   ``xtract`` only works with ``tract_segmentation``.
 ``get_probabilities``
-  Write probability maps (``_probseg``) instead of binary masks (``_mask``).
+  Write probability maps (``_probseg``) instead of binary masks (``_mask``) for
+  ``tract_segmentation`` and ``endings_segmentation``.
   TractSeg does not postprocess probability maps. Default: ``false``.
+  TOM masking and tracking treat probabilities of 0.5 or higher as foreground.
+``tom_dilation``
+  Dilation (in voxels) applied to bundle masks when masking TOMs. The default is ``1``.
+  Set to ``0`` to use the original bundle masks.
+``do_tracking``
+  Run bundle-specific tractography from the bundle masks, endings masks, and TOMs.
+  Requires all three ``output_types`` and defaults to ``false``. Tracking always
+  filters by the bundle and endpoint masks. Set to ``true`` when specifying any
+  of the tracking options below.
+``tracking_algorithm``
+  ``prob`` (TractSeg probabilistic TOM-based tracking, the default) or ``det`` (MRtrix3 FACT).
+``nr_fibers``
+  Number of streamlines to generate per bundle. Default: ``2000``.
+``tracking_dilation``
+  Dilation (in voxels) applied to bundle and endpoint masks during tracking. Default: ``0``.
+``bundles``
+  Optional list of bundle names to track (e.g., ``[AF_left, AF_right]``). Default: all bundles.
+
+When ``do_tracking`` is enabled, the ``TractSeg`` node exposes ``tck_files`` and
+``bundle_names`` on its ``outputnode``, so a downstream ``bundle_map`` node can map scalar
+images onto TractSeg bundles in custom recon specs.
 
 TractSeg downloads its pretrained weights from Zenodo the first time it needs them,
 into the directory in ``$TRACTSEG_WEIGHTS_DIR`` (``~/.tractseg`` if it is unset).
-The QSIRecon container image ships the weights these outputs need.
+The QSIRecon container image ships all weights these outputs need (including the four TOM
+models).
 
 TractSeg Outputs
 ----------------
 
 These files are located in the ``dwi/`` directories of ``qsirecon-TractSeg``.
-Each segmentation has one volume per bundle (or bundle end).
-Its JSON sidecar lists the volumes in order in ``BundleNames``.
+Each segmentation has one volume per bundle (or bundle end), and the TOM image has three
+volumes (peak vector components) per bundle.
+Their JSON sidecars list the bundles in order in ``BundleNames``.
+Per-bundle streamlines are saved in compressed ``.tck.gz`` format with alphanumeric BIDS
+``bundle`` labels (e.g., ``bundle-AFleft`` for ``AF_left``); bundles with zero streamlines
+are omitted.
 
 .. list-table::
    :header-rows: 1
@@ -271,6 +307,10 @@ Its JSON sidecar lists the volumes in order in ``BundleNames``.
      - Bundle masks (``bundles-xtract`` with the XTRACT definitions)
    * - ``*_model-tractseg_bundles-tractquerier_param-endings_mask.nii.gz``
      - Bundle end masks
+   * - ``*_model-tractseg_bundles-tractquerier_param-tom_dwimap.nii.gz``
+     - Tract Orientation Maps (TOMs, 3 peak-vector volumes per bundle)
+   * - ``*_model-tractseg_bundle-<Bundle>_streamlines.tck.gz``
+     - Per-bundle tractography streamlines (one file per non-empty bundle)
 
 
 .. _mpat_tractography:

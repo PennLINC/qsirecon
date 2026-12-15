@@ -660,7 +660,7 @@ def init_dwi_recon_anatomical_workflow(
         workflow.connect([
             (inputnode, ds_dwi_mask, [('dwi_file', 'source_file')]),
             (mask_b0s, ds_dwi_mask, [('out_file', 'in_file')]),
-            (ds_dwi_mask, outputnode, [('out_file', 'dwi_mask')]),
+            (mask_b0s, outputnode, [('out_file', 'dwi_mask')]),
         ])  # fmt:skip
 
         workflow = clean_datasinks(workflow, qsirecon_suffix)
@@ -810,7 +810,7 @@ def init_dwi_recon_anatomical_workflow(
         workflow.connect([
             (inputnode, ds_resampled_mask, [('dwi_file', 'source_file')]),
             (resample_mask, ds_resampled_mask, [('output_image', 'in_file')]),
-            (ds_resampled_mask, buffernode, [('out_file', 'dwi_mask')]),
+            (resample_mask, buffernode, [('output_image', 'dwi_mask')]),
         ])  # fmt:skip
 
     # The ROIs are drawn in MNI152NLin2009cAsym, which may not be the output space, so they
