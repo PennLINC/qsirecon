@@ -64,7 +64,8 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
 
         estimate_tensor: dict
             parameters for estimating a tensor fit. A minimal example would be
-            ``{"bval_cutoff": 2400, "reg_mode": "WLLS"}``
+            ``{"bval_cutoff": 2400, "reg_mode": "WLLS"}``.
+            ``"RESTORE"`` requires a matching QSIPrep noise standard deviation map.
         estimate_mapmri: dict
             parameters for EstimateMAMPRI. A minimal example would be
             ``{"map_order": 4}``.
@@ -74,12 +75,25 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
             ``True`` would require entries for both ``"estimate_tensor"``
             and ``"estimate_mapmri"``.
 
+    Workflow Graph
+        .. workflow::
+            :graph2use: orig
+
+            from pathlib import Path
+            from qsirecon import config
+            from qsirecon.workflows.recon.tortoise import init_tortoise_estimator_wf
+
+            config.nipype.omp_nthreads = 1
+            config.execution.output_dir = Path('.')
+            wf = init_tortoise_estimator_wf(
+                {}, params={'estimate_tensor': {'reg_mode': 'RESTORE'}}
+            )
     """
     workflow = Workflow(name=name)
     suffix_str = f' (outputs written to qsirecon-{qsirecon_suffix})' if qsirecon_suffix else ''
     workflow.__desc__ = (
         f'\n\n#### TORTOISE Reconstruction{suffix_str}\n\n'
-        'Methods implemented in TORTOISE (@tortoisev3) were used for reconstruction. '
+        'Methods implemented in TORTOISE v4 [@tortoisev4] were used for reconstruction. '
     )
 
     inputnode = pe.Node(
@@ -112,7 +126,9 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
     )
     omp_nthreads = config.nipype.omp_nthreads
 
-    tensor_opts = params.get('estimate_tensor', {})
+    tensor_opts = params.get('estimate_tensor', {}).copy()
+    reg_mode = tensor_opts.get('reg_mode', 'WLLS')
+    restore = reg_mode == 'RESTORE'
     estimate_tensor_separately = params.get('estimate_tensor_separately', False)
     if estimate_tensor_separately and not tensor_opts:
         raise Exception(
@@ -132,7 +148,7 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
         approximate_deltas = None in deltas
 
     # TORTOISE requires unzipped float32 nifti files and a bmtxt file.
-    tortoise_convert = pe.Node(TORTOISEConvert(), name='tortoise_convert')
+    tortoise_convert = pe.Node(TORTOISEConvert(prepare_restore=restore), name='tortoise_convert')
     workflow.connect([
         (inputnode, tortoise_convert, [
             ('dwi_file', 'dwi_file'),
@@ -144,6 +160,8 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
 
     # EstimateTensor
     if tensor_opts:
+        if reg_mode == 'WLLS':
+            tensor_opts['write_cs'] = False
         tensor_opts['num_threads'] = omp_nthreads
         estimate_tensor = pe.Node(
             EstimateTensor(**tensor_opts), name='estimate_tensor', n_procs=omp_nthreads
@@ -152,6 +170,20 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
         # Model description
         workflow.__desc__ += 'A diffusion tensor model was fit using ``EstimateTensor``. '
         workflow.__desc__ += build_documentation(estimate_tensor) + ' '
+        if restore:
+            workflow.__desc__ += (
+                'RESTORE used robust nonlinear least squares with outlier rejection '
+                '[@chang2005restore]. Voxelwise noise standard deviations were taken from '
+                'the QSIPrep denoiser noise map on the preprocessed DWI grid '
+                '[@cieslak2021qsiprep]. '
+            )
+            workflow.connect([
+                (inputnode, tortoise_convert, [
+                    ('noise_map', 'noise_map'),
+                    ('noise_map_json', 'noise_map_json'),
+                ]),
+                (tortoise_convert, estimate_tensor, [('noise_file', 'noise_file')]),
+            ])  # fmt:skip
 
         # Set up datasinks
         compute_dt_fa = pe.Node(ComputeFAMap(), name='compute_dt_fa')
