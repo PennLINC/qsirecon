@@ -22,7 +22,7 @@ from ...interfaces.tractseg import (
 from ...utils.bids import clean_datasinks
 from ...utils.misc import remove_non_alphanumeric
 
-DEFAULT_OUTPUT_TYPES = ('tract_segmentation', 'endings_segmentation', 'TOM')
+DEFAULT_OUTPUT_TYPES = ('tract_segmentation', 'endings_segmentation')
 REQUIRED_TRACKING_OUTPUTS = ('tract_segmentation', 'endings_segmentation', 'TOM')
 # The "param" entity of each output type's file
 OUTPUT_PARAMS = {
@@ -55,7 +55,6 @@ ALLOWED_PARAMS = {
     'tracking_algorithm',
     'nr_fibers',
     'tracking_dilation',
-    'filter_by_endpoints',
     'bundles',
 }
 
@@ -110,8 +109,7 @@ def _check_params(params):
             f'TractSeg "tom_dilation" must be a non-negative integer, not "{tom_dilation}".'
         )
 
-    default_tracking = all(out_type in output_types for out_type in REQUIRED_TRACKING_OUTPUTS)
-    do_tracking = params.get('do_tracking', default_tracking)
+    do_tracking = params.get('do_tracking', False)
     if not isinstance(do_tracking, bool):
         raise ValueError(f'TractSeg "do_tracking" must be true or false, not "{do_tracking}".')
 
@@ -146,16 +144,11 @@ def _check_params(params):
             f'not "{tracking_dilation}".'
         )
 
-    filter_by_endpoints = params.get('filter_by_endpoints', True)
-    if not isinstance(filter_by_endpoints, bool):
-        raise ValueError(
-            f'TractSeg "filter_by_endpoints" must be true or false, not "{filter_by_endpoints}".'
-        )
-
     bundles = params.get('bundles', None)
     if bundles is not None:
         if isinstance(bundles, str):
             bundles = [bundles]
+
         if (
             not isinstance(bundles, list)
             or not bundles
@@ -175,7 +168,6 @@ def _check_params(params):
         'tracking_algorithm': tracking_algorithm,
         'nr_fibers': nr_fibers,
         'tracking_dilation': tracking_dilation,
-        'filter_by_endpoints': filter_by_endpoints,
         'bundles': bundles,
     }
 
@@ -221,25 +213,26 @@ def init_tractseg_wf(inputs_dict, name='tractseg', qsirecon_suffix='', params={}
 
         output_types: list of str
             What to compute: ``tract_segmentation`` (bundles), ``endings_segmentation``
-            (bundle ends), and/or ``TOM`` (tract orientation maps). Default: all three.
+            (bundle ends), and/or ``TOM`` (tract orientation maps). The default runs both
+            segmentations.
         tract_definition: str
             ``TractQuerier+`` (72 bundles, the default) or ``xtract``
             (only for ``tract_segmentation``).
         get_probabilities: bool
             Write probability maps instead of binary masks for segmentations. Default: false.
+            TOM masking and tracking threshold probability maps at 0.5.
         tom_dilation: int
-            Dilation applied to tract segmentations when masking TOMs. Default: 1.
+            Dilation applied to tract segmentations when masking TOMs. The default is 1 voxel.
+            Set to 0 to use the original bundle masks.
         do_tracking: bool
             Run bundle-specific tractography from segmentations, endings, and TOMs.
-            Default: true when all three output types are requested, false otherwise.
+            Requires all three output types. The default is false.
         tracking_algorithm: str
             ``prob`` (TractSeg probabilistic tracking, default) or ``det`` (MRtrix FACT).
         nr_fibers: int
             Number of streamlines to generate per bundle. Default: 2000.
         tracking_dilation: int
             Dilation applied to bundle and endpoint masks during tracking. Default: 0.
-        filter_by_endpoints: bool
-            Filter streamlines by bundle mask and endpoint masks. Default: true.
         bundles: list of str or None
             Optional subset of bundle names to track. Default: all bundles.
     """
@@ -252,7 +245,6 @@ def init_tractseg_wf(inputs_dict, name='tractseg', qsirecon_suffix='', params={}
     tracking_algorithm = checked['tracking_algorithm']
     nr_fibers = checked['nr_fibers']
     tracking_dilation = checked['tracking_dilation']
-    filter_by_endpoints = checked['filter_by_endpoints']
     bundles = checked['bundles']
 
     omp_nthreads = config.nipype.omp_nthreads
@@ -288,16 +280,12 @@ def init_tractseg_wf(inputs_dict, name='tractseg', qsirecon_suffix='', params={}
         niu.IdentityInterface(fields=recon_workflow_input_fields + ['fod_sh_mif']),
         name='inputnode',
     )
+    output_fields = ['peaks_file', 'recon_scalars', *OUTPUT_TYPES]
+    if do_tracking:
+        output_fields.extend(['tck_files', 'bundle_names'])
+
     outputnode = pe.Node(
-        niu.IdentityInterface(
-            fields=[
-                'peaks_file',
-                'recon_scalars',
-                'tck_files',
-                'bundle_names',
-                *OUTPUT_TYPES,
-            ],
-        ),
+        niu.IdentityInterface(fields=output_fields),
         name='outputnode',
     )
     outputnode.inputs.recon_scalars = []
@@ -399,7 +387,6 @@ def init_tractseg_wf(inputs_dict, name='tractseg', qsirecon_suffix='', params={}
             'algorithm': tracking_algorithm,
             'nr_fibers': tracking_nr_fibers,
             'tracking_dilation': tracking_dilation,
-            'filter_by_endpoints': filter_by_endpoints,
             'nr_cpus': omp_nthreads,
         }
         if tracking_bundles is not None:
