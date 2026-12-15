@@ -131,7 +131,7 @@ def test_failed_shape_measurement_keeps_bundle_row(tmp_path, monkeypatch, caplog
     points = np.array([[0, 0, 0], [10, 0, 0]], dtype=np.float32)
     for path, streamlines in ((failed_file, [points, points]), (good_file, [points])):
         tractogram = nb.streamlines.Tractogram(streamlines, affine_to_rasmm=np.eye(4))
-        nb.streamlines.save(tractogram, path)
+        nb.streamlines.save(tractogram, str(path))
 
     def fake_run(command, **kwargs):
         if command[1] == '--version':
