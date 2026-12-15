@@ -10,6 +10,8 @@ derivatives/qsirecon-PYAFQ/logs/CITATION.tex
 derivatives/qsirecon-PYAFQ/sub-ABCD
 derivatives/qsirecon-PYAFQ/sub-ABCD.html
 derivatives/qsirecon-PYAFQ/sub-ABCD/dwi
+derivatives/qsirecon-PYAFQ/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_desc-bundleshape_bundlestats.json
+derivatives/qsirecon-PYAFQ/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_desc-bundleshape_bundlestats.tsv
 derivatives/qsirecon-PYAFQ/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_dwimap
 derivatives/qsirecon-PYAFQ/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_dwimap/ROIs
 derivatives/qsirecon-PYAFQ/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_dwimap/bundles

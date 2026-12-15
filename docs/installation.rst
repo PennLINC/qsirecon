@@ -76,10 +76,13 @@ External Dependencies
 ---------------------
 
 *QSIRecon* is written using Python 3.11, and is based on nipype_.
-The external dependencies are built in the
-`qsirecon_build <https://github.com/PennLINC/qsirecon_build>`_ repository.
-There you can find the URLs used to download the dependency source code
-and the steps to compile each dependency.
+The `base image recipe <https://github.com/PennLINC/qsirecon/blob/main/Dockerfile.base>`_
+in the QSIRecon repository installs the external executables.
+The `main image recipe <https://github.com/PennLINC/qsirecon/blob/main/Dockerfile>`_
+installs QSIRecon and its Python dependencies using Pixi.
+
+The `qsirecon_build <https://github.com/PennLINC/qsirecon_build>`_ repository contains
+the build recipes and dependency sources for earlier QSIRecon images.
 
 
 .. _upgrading:

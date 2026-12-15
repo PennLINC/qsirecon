@@ -10,6 +10,7 @@ from niworkflows.engine.workflows import LiterateWorkflow as Workflow
 from ... import config
 from ...interfaces.interchange import default_input_set, recon_workflow_input_fields
 from .amico import init_amico_noddi_fit_wf
+from .bundle_shape import init_bundle_shape_wf
 from .converters import init_fod_fib_wf, init_mif_to_fibgz_wf, init_qsirecon_to_fsl_wf
 from .dipy import (
     init_dipy_brainsuite_shore_recon_wf,
@@ -99,6 +100,46 @@ def _check_bundle_map_input(workflow, node_spec):
         )
 
 
+def _inherit_bundle_shape_suffix(nodes):
+    """Write bundle shape derivatives to the tractography node's derivative dataset."""
+    specs = {node['name']: node for node in nodes if 'name' in node}
+    for node in nodes:
+        if node.get('action') != 'bundle_shape':
+            continue
+        upstream = specs.get(node.get('input'))
+        if upstream is None:
+            raise ValueError(
+                f'Bundle shape node {node["name"]!r} needs the name of a bundle tractography '
+                'node as its "input".'
+            )
+        suffix = upstream.get('qsirecon_suffix')
+        if not suffix or node.get('qsirecon_suffix', suffix) != suffix:
+            raise ValueError(
+                f'Bundle shape node {node["name"]!r} must use the same non-empty '
+                '"qsirecon_suffix" as its bundle tractography input node.'
+            )
+        node['qsirecon_suffix'] = suffix
+
+
+def _check_bundle_shape_input(workflow, node_spec, upstream_spec):
+    """Check for bundle streamlines and request the segmented tractogram from pyAFQ."""
+    input_name = upstream_spec['name']
+    fields = workflow.get_node(f'{input_name}.outputnode').outputs.get()
+    if 'bundle_tractogram' in fields:
+        workflow.get_node(f'{input_name}.run_afq').inputs.export_bundle_tractogram = True
+        return
+    if {'tck_files', 'bundle_names'} <= fields.keys() and (
+        upstream_spec.get('software') != 'TractSeg'
+        or f'{input_name}.run_tracking' in workflow.list_node_names()
+    ):
+        return
+    raise ValueError(
+        f'Bundle shape node {node_spec["name"]!r} needs per-bundle streamlines from its '
+        f'input {input_name!r}. Use pyAFQ, DSI Studio autotrack, or TractSeg with tracking '
+        'enabled.'
+    )
+
+
 def init_dwi_recon_workflow(
     workflow_spec,
     inputs_dict,
@@ -125,6 +166,7 @@ def init_dwi_recon_workflow(
     # We don't want to modify the original workflow spec
     workflow_spec = deepcopy(workflow_spec)
     _check_tractseg_inputs(workflow_spec)
+    _inherit_bundle_shape_suffix(workflow_spec['nodes'])
     # Read nodes from workflow spec, make sure we can implement them
     nodes_to_add = []
     workflow_metadata_nodes = {}
@@ -181,6 +223,9 @@ def init_dwi_recon_workflow(
 
         if node_spec['action'] == 'bundle_map':
             _check_bundle_map_input(workflow, node_spec)
+        elif node_spec['action'] == 'bundle_shape':
+            upstream_spec = workflow_metadata_nodes[node_spec['input']].inputs.input_metadata
+            _check_bundle_shape_input(workflow, node_spec, upstream_spec)
 
         # If there is no input specified OR if "qsirecon", there are no upstream nodes
         if node_spec.get('input', 'qsirecon') == 'qsirecon':
@@ -408,6 +453,8 @@ def workflow_from_spec(inputs_dict, node_spec):
             return init_steinhardt_order_param_wf(**kwargs)
         if node_spec['action'] == 'bundle_map':
             return init_scalar_to_bundle_wf(**kwargs)
+        if node_spec['action'] == 'bundle_shape':
+            return init_bundle_shape_wf(**kwargs)
         if node_spec['action'] == 'template_map':
             return init_scalar_to_template_wf(**kwargs)
         if node_spec['action'] == 'test_workflow':

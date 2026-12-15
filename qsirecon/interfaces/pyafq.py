@@ -67,10 +67,14 @@ class PyAFQInputSpec(PyAFQBaseInputSpec):
         usedefault=True,
         desc='name of a single pyAFQ output to export, or "all" to export everything',
     )
+    export_bundle_tractogram = traits.Bool(
+        False, usedefault=True, desc='export the segmented tractogram for downstream shape metrics'
+    )
 
 
 class PyAFQOutputSpec(TraitedSpec):
     afq_dir = traits.Directory()
+    bundle_tractogram = File(exists=True, desc='pyAFQ segmented TRK or TRX with companion JSON')
 
 
 def shim_pyafq_inputs(inputs, cwd, names):
@@ -182,6 +186,8 @@ class PyAFQRecon(SimpleInterface):
         else:
             myafq.export(self.inputs.export)
 
+        if self.inputs.export_bundle_tractogram:
+            self._results['bundle_tractogram'] = myafq.export('bundles')
         self._results['afq_dir'] = output_dir
 
         return runtime

@@ -10,6 +10,8 @@ derivatives/qsirecon-TractSeg/logs/CITATION.tex
 derivatives/qsirecon-TractSeg/sub-ABCD
 derivatives/qsirecon-TractSeg/sub-ABCD.html
 derivatives/qsirecon-TractSeg/sub-ABCD/dwi
+derivatives/qsirecon-TractSeg/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_desc-bundleshape_bundlestats.json
+derivatives/qsirecon-TractSeg/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_desc-bundleshape_bundlestats.tsv
 derivatives/qsirecon-TractSeg/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model-dhollander_label-CSF_response.json
 derivatives/qsirecon-TractSeg/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model-dhollander_label-CSF_response.txt
 derivatives/qsirecon-TractSeg/sub-ABCD/dwi/sub-ABCD_acq-10per000_space-T1w_model-dhollander_label-GM_response.json
