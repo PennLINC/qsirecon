@@ -522,8 +522,12 @@ def init_global_tractography_wf(inputs_dict, name='mrtrix_recon', qsirecon_suffi
 
 
     """
-    workflow = pe.Workflow(name=name)
-    workflow.__desc__ = "Global tractography was performed using MRtrix3's 'tckglobal' command."
+    workflow = Workflow(name=name)
+    suffix_str = f' (outputs written to qsirecon-{qsirecon_suffix})' if qsirecon_suffix else ''
+    workflow.__desc__ = (
+        f'\n\n#### MRtrix3 Global Tractography{suffix_str}\n\n'
+        "Global tractography was performed with MRtrix3's tckglobal command [@mrtrix3]. "
+    )
 
     inputnode = pe.Node(
         niu.IdentityInterface(
@@ -640,8 +644,7 @@ def init_mrtrix_tractography_wf(
 
 
     """
-    workflow = pe.Workflow(name=name)
-    workflow.__desc__ = "Tractography was performed using MRtrix3's 'tckgen' command."
+    workflow = Workflow(name=name)
 
     inputnode = pe.Node(
         niu.IdentityInterface(fields=recon_workflow_input_fields + ['fod_sh_mif']),
@@ -661,6 +664,24 @@ def init_mrtrix_tractography_wf(
     use_5tt = params.get('use_5tt', False)
     sift_params = params.get('sift2', {})
     sift_params['nthreads'] = omp_nthreads
+
+    suffix_str = f' (outputs written to qsirecon-{qsirecon_suffix})' if qsirecon_suffix else ''
+    algorithm_str = (
+        f' with the {tracking_params["algorithm"]} algorithm'
+        if tracking_params.get('algorithm')
+        else ''
+    )
+    count_str = (
+        f', selecting {int(float(tracking_params["select"])):,} streamlines'
+        if tracking_params.get('select')
+        else ''
+    )
+    workflow.__desc__ = (
+        f'\n\n#### MRtrix3 Tractography{suffix_str}\n\n'
+        f"Tractography was performed with MRtrix3's tckgen command [@mrtrix3]{algorithm_str}"
+        f'{count_str}.'
+    )
+
     tracking = pe.Node(TckGen(**tracking_params), name='tractography', n_procs=omp_nthreads)
     workflow.connect([
         (inputnode, tracking, [
@@ -696,11 +717,15 @@ def init_mrtrix_tractography_wf(
             )
 
         connect_5tt = 'qsiprep_5tt_hsvs'
-        workflow.__desc__ += ' 5TT image was used for tractography.'
+        workflow.__desc__ += (
+            ' Tracking was anatomically constrained [ACT, @smith2012anatomically] by a '
+            'five-tissue-type image from hybrid surface and volume segmentation '
+            '[HSVS, @smith2020hybrid].'
+        )
         workflow.connect(inputnode, connect_5tt, tracking, 'act_file')
 
     if use_sift2:
-        workflow.__desc__ += ' SIFT2 weights were calculated.'
+        workflow.__desc__ += ' Streamline weights were calculated with SIFT2 [@smith2015sift2].'
 
         tck_sift2 = pe.Node(SIFT2(**sift_params), name='tck_sift2', n_procs=omp_nthreads)
         workflow.connect([
@@ -776,10 +801,26 @@ def init_mrtrix_connectivity_wf(
             A MATLAB-format file with numerous connectivity matrices for each
             atlas.
     """
-    workflow = pe.Workflow(name=name)
+    workflow = Workflow(name=name)
+    suffix_str = f' (outputs written to qsirecon-{qsirecon_suffix})' if qsirecon_suffix else ''
     workflow.__desc__ = (
-        "Connectivity matrices were calculated using MRtrix3's 'tck2connectome' command."
+        f'\n\n#### MRtrix3 Connectivity{suffix_str}\n\n'
+        'Connectivity matrices were calculated from the streamlines with '
+        "MRtrix3's tck2connectome command [@mrtrix3]."
     )
+    # BuildConnectome passes the SIFT2 weights only for measures that ask for them.
+    weighted_measures = [
+        param_set['measure']
+        for param_set in params.get('tck2connectome', [])
+        if param_set.get('use_sift_weights', False)
+    ]
+    if weighted_measures:
+        workflow.__desc__ += (
+            ' Streamlines were weighted by their SIFT2 weights in the '
+            f'{", ".join(weighted_measures)} matrices, when the tractography computed them.'
+        )
+
+    workflow.__desc__ += ' '
 
     inputnode = pe.Node(
         niu.IdentityInterface(

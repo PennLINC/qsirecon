@@ -297,7 +297,7 @@ Their JSON sidecars list the bundles in order in ``BundleNames``.
 Per-bundle streamlines are saved in compressed ``.tck.gz`` format with alphanumeric BIDS
 ``bundle`` labels (e.g., ``bundle-AFleft`` for ``AF_left``); bundles with zero streamlines
 are omitted.
-The :ref:`bundle shape TSV and JSON sidecar <bundle_shape>` summarize the reconstructed bundles.
+The :ref:`bundle shape TSV and JSON sidecar <bundle_shape>` summarize the macrostructure of the reconstructed bundles.
 
 .. list-table::
    :header-rows: 1
