@@ -264,7 +264,8 @@ The ``TractSeg`` node accepts these parameters:
 ``do_tracking``
   Run bundle-specific tractography from the bundle masks, endings masks, and TOMs.
   Requires all three ``output_types`` and defaults to ``false``. Tracking always
-  filters by the bundle and endpoint masks.
+  filters by the bundle and endpoint masks. Set to ``true`` when specifying any
+  of the tracking options below.
 ``tracking_algorithm``
   ``prob`` (TractSeg probabilistic TOM-based tracking, the default) or ``det`` (MRtrix3 FACT).
 ``nr_fibers``

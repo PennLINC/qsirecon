@@ -30,6 +30,10 @@ LPS_AFFINE = np.array(
         [0.0, 0.0, 0.0, 1.0],
     ]
 )
+TRACKING_ENABLED = {
+    'output_types': ['tract_segmentation', 'endings_segmentation', 'TOM'],
+    'do_tracking': True,
+}
 
 
 def _rotated_affine(degrees):
@@ -82,17 +86,34 @@ def test_check_params_defaults():
         ({'tom_dilation': -1}, 'tom_dilation'),
         ({'do_tracking': 'yes'}, 'do_tracking'),
         ({'output_types': ['tract_segmentation'], 'do_tracking': True}, 'do_tracking'),
-        ({'tracking_algorithm': 'iFOD2'}, 'tracking_algorithm'),
-        ({'nr_fibers': 0}, 'nr_fibers'),
-        ({'tracking_dilation': -1}, 'tracking_dilation'),
+        ({**TRACKING_ENABLED, 'tracking_algorithm': 'iFOD2'}, 'tracking_algorithm'),
+        ({**TRACKING_ENABLED, 'nr_fibers': 0}, 'nr_fibers'),
+        ({**TRACKING_ENABLED, 'tracking_dilation': -1}, 'tracking_dilation'),
         ({'filter_by_endpoints': False}, 'Unknown TractSeg parameters: filter_by_endpoints'),
-        ({'bundles': []}, 'bundles'),
+        ({**TRACKING_ENABLED, 'bundles': []}, 'bundles'),
         ({'threshold': 0.3}, 'Unknown TractSeg parameters: threshold'),
     ],
 )
 def test_check_params_rejects(params, message):
     """Invalid parameters fail when the workflow is built, not when TractSeg runs."""
     with pytest.raises(ValueError, match=message):
+        _check_params(params)
+
+
+@pytest.mark.parametrize('tracking_flag', [{}, {'do_tracking': False}])
+@pytest.mark.parametrize(
+    ('name', 'value'),
+    [
+        ('bundles', ['AF_left']),
+        ('nr_fibers', 2000),
+        ('tracking_algorithm', 'prob'),
+        ('tracking_dilation', 0),
+    ],
+)
+def test_tracking_options_require_opt_in(tracking_flag, name, value):
+    """Reject tracking options unless tracking is enabled, even when TOMs are requested."""
+    params = {'output_types': TRACKING_ENABLED['output_types'], **tracking_flag, name: value}
+    with pytest.raises(ValueError, match=f'requires "do_tracking: true" when setting {name}'):
         _check_params(params)
 
 
@@ -103,11 +124,7 @@ def test_init_tractseg_wf(tractseg_config, get_probabilities):
         {},
         name='tractseg',
         qsirecon_suffix='TractSeg',
-        params={
-            'output_types': ['tract_segmentation', 'endings_segmentation', 'TOM'],
-            'do_tracking': True,
-            'get_probabilities': get_probabilities,
-        },
+        params={**TRACKING_ENABLED, 'get_probabilities': get_probabilities},
     )
     nodes = set(workflow.list_node_names())
     assert {
@@ -170,9 +187,10 @@ def test_init_tractseg_wf_no_tracking(tractseg_config, include_tom):
     assert ('run_TOM' in nodes) is include_tom
     assert 'run_tracking' not in nodes
     assert 'ds_tckfiles' not in nodes
-    outputs = workflow.get_node('outputnode').outputs.get()
-    assert 'tck_files' not in outputs
-    assert 'bundle_names' not in outputs
+    outputnode = workflow.get_node('outputnode')
+    tracking_fields = {'tck_files', 'bundle_names'}
+    assert tracking_fields.isdisjoint(outputnode.inputs.traits())
+    assert tracking_fields.isdisjoint(outputnode.outputs.get())
 
 
 def test_init_tractseg_wf_sloppy(tractseg_config, monkeypatch):
@@ -182,10 +200,7 @@ def test_init_tractseg_wf_sloppy(tractseg_config, monkeypatch):
         {},
         name='tractseg',
         qsirecon_suffix='TractSeg',
-        params={
-            'output_types': ['tract_segmentation', 'endings_segmentation', 'TOM'],
-            'do_tracking': True,
-        },
+        params=TRACKING_ENABLED,
     )
     run_tracking = workflow.get_node('run_tracking')
     assert run_tracking.inputs.bundles == ['AF_left', 'AF_right']
@@ -710,6 +725,6 @@ def test_tractseg_workflow_helpers():
     """_check_params accepts string bundles and _format_list formats two-item lists."""
     from qsirecon.workflows.recon.tractseg import _check_params, _format_list
 
-    parsed = _check_params({'bundles': 'AF_left'})
+    parsed = _check_params({**TRACKING_ENABLED, 'bundles': 'AF_left'})
     assert parsed['bundles'] == ['AF_left']
     assert _format_list(['a', 'b']) == 'a and b'
