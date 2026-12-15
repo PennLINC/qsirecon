@@ -404,8 +404,9 @@ the alphanumeric ``bundle_label``, the number of streamlines, and the whole-bund
 For DSI Studio and TractSeg, ``bundle_label`` matches the ``bundle-<label>`` entity in the
 streamline filename. The table omits bundles for which these workflows produce no tractogram.
 If the tracking workflow produces no bundles, the table contains only the header.
-Undefined measures are written as ``n/a``. If trx-shape fails on an individual bundle,
-QSIRecon logs the error and records the bundle's streamline count with ``n/a`` measures.
+Undefined measures are written as ``n/a``. If trx-shape fails on an individual bundle or
+returns invalid output, QSIRecon logs the error and records the bundle's streamline count
+with ``n/a`` measures. If every bundle with streamlines fails, the shape node raises an error.
 
 The measures come from trx-shape :footcite:p:`trxshape`, which implements Fang-Cheng
 Yeh's shape descriptors :footcite:p:`autotrack` and uses Scilpy conventions for span and

@@ -125,7 +125,21 @@ def test_bundle_shape_derivative(tmp_path, monkeypatch, extension, n_bundles):
     assert 'https://doi.org/10.52294/001c.154022' in metadata['ReferencesAndLinks']
 
 
-def test_failed_shape_measurement_keeps_bundle_row(tmp_path, monkeypatch, caplog):
+@pytest.mark.parametrize(
+    ('returncode', 'stdout', 'stderr', 'error'),
+    [
+        (1, '', 'cannot measure this bundle', 'cannot measure this bundle'),
+        (0, 'invalid JSON', '', 'Expecting value'),
+        (0, '{"end_regions": []}', '', 'quarter_volumes_mm3'),
+        (0, '{"quarter_volumes_mm3": [], "end_regions": null}', '', 'Expected lists'),
+        (0, '{"quarter_volumes_mm3": [], "end_regions": [{}]}', '', "'end'"),
+    ],
+    ids=['nonzero-exit', 'invalid-json', 'missing-key', 'null-list', 'invalid-region'],
+)
+@pytest.mark.parametrize('all_fail', [False, True], ids=['partial-failure', 'total-failure'])
+def test_shape_measurement_failure(
+    tmp_path, monkeypatch, caplog, returncode, stdout, stderr, error, all_fail
+):
     failed_file = tmp_path / 'failed.tck'
     good_file = tmp_path / 'good.tck'
     points = np.array([[0, 0, 0], [10, 0, 0]], dtype=np.float32)
@@ -136,21 +150,24 @@ def test_failed_shape_measurement_keeps_bundle_row(tmp_path, monkeypatch, caplog
     def fake_run(command, **kwargs):
         if command[1] == '--version':
             return CompletedProcess(command, 0, stdout='trx-shape 0.1.0\n')
-        if command[2] == str(failed_file):
-            return CompletedProcess(command, 1, stderr='cannot measure this bundle')
-        return CompletedProcess(
-            command,
-            0,
-            stdout=json.dumps(
-                {'mean_length_mm': 10, 'quarter_volumes_mm3': [], 'end_regions': []}
-            ),
-        )
+        if all_fail or command[2] == str(failed_file):
+            return CompletedProcess(command, returncode, stdout=stdout, stderr=stderr)
+        measures = {'mean_length_mm': 10, 'quarter_volumes_mm3': [], 'end_regions': []}
+        return CompletedProcess(command, 0, stdout=json.dumps(measures))
 
     monkeypatch.setattr('qsirecon.interfaces.bundle_shape.subprocess.run', fake_run)
-    result = BundleShape(
+    interface = BundleShape(
         bundle_names=['Failed_bundle', 'Good_bundle'],
         tck_files=[str(failed_file), str(good_file)],
-    ).run(cwd=tmp_path)
+    )
+    if all_fail:
+        with pytest.raises(RuntimeError, match='failed for all 2 nonempty bundles') as exc_info:
+            interface.run(cwd=tmp_path)
+        assert error in str(exc_info.value)
+        assert not (tmp_path / 'bundle_shape.tsv').exists()
+        return
+
+    result = interface.run(cwd=tmp_path)
     with Path(result.outputs.out_file).open() as fobj:
         rows = list(csv.DictReader(fobj, delimiter='\t'))
 
@@ -158,8 +175,8 @@ def test_failed_shape_measurement_keeps_bundle_row(tmp_path, monkeypatch, caplog
         ('Failed_bundle', '2', 'n/a'),
         ('Good_bundle', '1', '10'),
     ]
-    assert "trx-shape failed for bundle 'Failed_bundle' (exit status 1): " in caplog.text
-    assert 'cannot measure this bundle' in caplog.text
+    assert "bundle 'Failed_bundle'" in caplog.text
+    assert error in caplog.text
 
 
 def _save_pyafq_bundles(tmp_path, names, streamlines, extension):

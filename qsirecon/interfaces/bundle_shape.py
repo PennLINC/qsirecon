@@ -113,39 +113,51 @@ class BundleShape(SimpleInterface):
             raise ValueError('Bundle shape metrics require one unique name per TCK file.')
 
         env = {**os.environ, 'RAYON_NUM_THREADS': '1'}
-        version = (
-            subprocess.run(
-                [self._cmd, '--version'], check=True, capture_output=True, text=True, env=env
-            )
-            .stdout.strip()
-            .removeprefix(f'{self._cmd} ')
+        version_result = subprocess.run(
+            [self._cmd, '--version'],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
         )
+        version = version_result.stdout.strip().removeprefix(f'{self._cmd} ')
 
         out_file = Path(runtime.cwd) / 'bundle_shape.tsv'
-        with (
-            TemporaryDirectory(dir=runtime.cwd) as tmp_dir,
-            out_file.open('w', newline='') as fobj,
-        ):
-            writer = csv.DictWriter(
-                fobj,
-                fieldnames=_COLUMNS,
-                delimiter='\t',
-                lineterminator='\n',
-                extrasaction='ignore',
-                restval='n/a',
-            )
-            writer.writeheader()
+        with TemporaryDirectory(dir=runtime.cwd) as tmp_dir:
+            work_dir = Path(tmp_dir)
             if isdefined(self.inputs.bundle_tractogram):
-                bundles = _pyafq_bundles(self.inputs.bundle_tractogram, Path(tmp_dir))
+                bundles = _pyafq_bundles(self.inputs.bundle_tractogram, work_dir)
             else:
                 bundles = (
                     (name, path, _streamline_count(path))
                     for name, path in zip(names, tck_files, strict=True)
                 )
 
-            with closing(bundles):
+            measured = failed = 0
+            last_error = None
+            table_file = work_dir / out_file.name
+            with table_file.open('w', newline='') as fobj, closing(bundles):
+                writer = csv.DictWriter(
+                    fobj,
+                    fieldnames=_COLUMNS,
+                    delimiter='\t',
+                    lineterminator='\n',
+                    extrasaction='ignore',
+                    restval='n/a',
+                )
+                writer.writeheader()
                 for name, tck_file, n_streamlines in bundles:
-                    measures = self._measure_bundle(name, tck_file, env) if n_streamlines else {}
+                    measures = {}
+                    if n_streamlines:
+                        try:
+                            measures = self._measure_bundle(name, tck_file, env)
+                        except RuntimeError as exc:
+                            LOGGER.warning('%s', exc)
+                            last_error = exc
+                            failed += 1
+                        else:
+                            measured += 1
+
                     row = {key: value for key, value in measures.items() if value is not None}
                     row.update(
                         bundle=name,
@@ -153,6 +165,13 @@ class BundleShape(SimpleInterface):
                         n_streamlines=n_streamlines,
                     )
                     writer.writerow(row)
+
+            if failed and not measured:
+                raise RuntimeError(
+                    f'trx-shape failed for all {failed} nonempty bundles. {last_error}'
+                ) from last_error
+
+            table_file.replace(out_file)
 
         self._results['out_file'] = str(out_file)
         self._results['metadata'] = _metadata(version)
@@ -164,21 +183,30 @@ class BundleShape(SimpleInterface):
             command.extend([f'--{key}', str(value)])
         result = subprocess.run(command, capture_output=True, text=True, env=env, check=False)
         if result.returncode:
-            LOGGER.warning(
-                'trx-shape failed for bundle %r (exit status %d): %s',
-                name,
-                result.returncode,
-                result.stderr.strip(),
+            raise RuntimeError(
+                f'trx-shape failed for bundle {name!r} (exit status {result.returncode}): '
+                f'{result.stderr.strip()}'
             )
-            return {}
 
-        metrics = json.loads(result.stdout)
-        for i, volume in enumerate(metrics['quarter_volumes_mm3'], start=1):
-            metrics[f'quarter_{i}_volume_mm3'] = volume
+        try:
+            metrics = json.loads(result.stdout)
+            quarter_volumes = metrics['quarter_volumes_mm3']
+            end_regions = metrics['end_regions']
+            if not isinstance(quarter_volumes, list) or not isinstance(end_regions, list):
+                raise TypeError('Expected lists for quarter_volumes_mm3 and end_regions.')
 
-        for region in metrics['end_regions']:
-            for key in _END_COLUMNS:
-                metrics[f'{region["end"]}_{key}'] = region[key]
+            for i, volume in enumerate(quarter_volumes, start=1):
+                metrics[f'quarter_{i}_volume_mm3'] = volume
+
+            for region in end_regions:
+                end = region['end']
+                for key in _END_COLUMNS:
+                    metrics[f'{end}_{key}'] = region[key]
+        except (json.JSONDecodeError, KeyError, TypeError) as exc:
+            raise RuntimeError(
+                f'trx-shape returned invalid output for bundle {name!r}: {exc}'
+            ) from exc
+
         return metrics
 
 
