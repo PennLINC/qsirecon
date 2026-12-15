@@ -249,7 +249,7 @@ The ``TractSeg`` node accepts these parameters:
 ``output_types``
   Any subset of ``tract_segmentation`` (bundle masks), ``endings_segmentation`` (masks of the
   two ends of each bundle), and ``TOM`` (tract orientation maps, which require
-  ``tract_segmentation`` for masking). Default: all three.
+  ``tract_segmentation`` for masking). The default runs both segmentations.
 ``tract_definition``
   ``TractQuerier+`` (the default) or ``xtract`` :footcite:p:`xtract`.
   ``xtract`` only works with ``tract_segmentation``.
@@ -257,20 +257,20 @@ The ``TractSeg`` node accepts these parameters:
   Write probability maps (``_probseg``) instead of binary masks (``_mask``) for
   ``tract_segmentation`` and ``endings_segmentation``.
   TractSeg does not postprocess probability maps. Default: ``false``.
+  TOM masking and tracking treat probabilities of 0.5 or higher as foreground.
 ``tom_dilation``
-  Dilation (in voxels) applied to bundle masks when masking TOMs. Default: ``1``.
+  Dilation (in voxels) applied to bundle masks when masking TOMs. The default is ``1``.
+  Set to ``0`` to use the original bundle masks.
 ``do_tracking``
   Run bundle-specific tractography from the bundle masks, endings masks, and TOMs.
-  Requires all three ``output_types``. Default: ``true`` when all three are requested,
-  ``false`` otherwise.
+  Requires all three ``output_types`` and defaults to ``false``. Tracking always
+  filters by the bundle and endpoint masks.
 ``tracking_algorithm``
   ``prob`` (TractSeg probabilistic TOM-based tracking, the default) or ``det`` (MRtrix3 FACT).
 ``nr_fibers``
   Number of streamlines to generate per bundle. Default: ``2000``.
 ``tracking_dilation``
   Dilation (in voxels) applied to bundle and endpoint masks during tracking. Default: ``0``.
-``filter_by_endpoints``
-  Filter streamlines by bundle mask and start/end masks. Default: ``true``.
 ``bundles``
   Optional list of bundle names to track (e.g., ``[AF_left, AF_right]``). Default: all bundles.
 
