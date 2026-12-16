@@ -293,6 +293,60 @@ so mount the files there.
 Then pass the spec's file path to ``--recon-spec``.
 
 
+.. _tortoise_restore:
+
+TORTOISE RESTORE tensor fitting
+===============================
+
+Set ``estimate_tensor.reg_mode`` to ``RESTORE`` in a TORTOISE reconstruction node
+to fit the diffusion tensor with robust outlier rejection :footcite:p:`chang2005restore`.
+Save the following as a YAML file and pass it to ``--recon-spec``.
+Choose the ``bval_cutoff`` in s/mm² for the shells you intend to fit.
+
+.. code-block:: yaml
+
+  name: tortoise_restore
+  anatomical: []
+  nodes:
+  - name: restore_tensor
+    software: TORTOISE
+    action: estimate
+    input: qsirecon
+    qsirecon_suffix: TORTOISE-RESTORE
+    parameters:
+      estimate_tensor:
+        reg_mode: RESTORE
+        bval_cutoff: 1200
+
+RESTORE needs a brain mask and a single 3D noise standard deviation map on the
+preprocessed DWI grid. Use QSIPrep 26.2.0 or later with ``--denoise-method`` set to
+``dwidenoise``, ``dwidenoise2``, or ``svht``. QSIRecon looks for the matching
+``*_stat-std_desc-noise_dwimap.nii.gz`` and JSON sidecar in the same directory as
+the DWI, including the same ``space`` and ``res`` entities. The sidecar must report
+``Quantity: sigma`` and the denoising method. Patch2Self produces residual RMS,
+which measures a different quantity.
+
+The noise standard deviations within the brain mask must be finite and nonnegative
+with a positive median. TORTOISE substitutes that median where the local standard
+deviation is less than one third of it, including voxels with zero noise estimates.
+With a ``qsirecon_suffix``, the chi-squared fit map is saved as
+``*_model-tensor_param-chisq_dwimap.nii.gz`` by default. Set ``write_cs: false`` under
+``estimate_tensor`` to turn off this output.
+
+.. warning::
+
+   QSIPrep estimates noise on the source series and brings the map onto the DWI
+   output grid. Resampling changes the noise in the images being fit, so the map
+   is an approximation for RESTORE's outlier rejection. A DWI that combines
+   multiple source series can have a 4D stack of noise maps, and averaging
+   phase-encoding pairs can leave the DWI without a map. Use an output with a
+   single 3D map for RESTORE. QSIPrep's ``--separate-all-dwis`` option can keep
+   the source series separate.
+
+To use the RESTORE tensor and baseline image to initialize MAPMRI, add
+``estimate_mapmri: {map_order: 4}`` and ``estimate_tensor_separately: true`` under
+``parameters``, alongside ``estimate_tensor``.
+
 .. _connecting_nodes:
 
 Connecting Nodes

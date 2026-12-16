@@ -53,3 +53,29 @@ def test_dwiref_is_absent_when_no_reference_exists(tmp_path):
     series = _derivatives(tmp_path, [])
     result = QSIPrepDWIIngress(dwi_file=str(series)).run()
     assert not isdefined(result.outputs.dwi_ref)
+
+
+def test_noise_map_resolution(tmp_path):
+    """Only the standard deviation map and sidecar for this DWI grid are ingressed."""
+    from nipype.interfaces.base import isdefined
+
+    series = _derivatives(tmp_path, [])
+    prefix = 'sub-01_acq-A_run-1_space-ACPC_res-2mm'
+    series = series.rename(series.with_name(f'{prefix}_desc-preproc_dwi.nii.gz'))
+    for ext in ('bval', 'bvec'):
+        (series.parent / f'{prefix}_desc-preproc_dwi.{ext}').touch()
+
+    for prefix_other in ('sub-01_acq-A_run-1_space-ACPC_res-1mm', 'sub-01_acq-A_run-1'):
+        (series.parent / f'{prefix_other}_stat-std_desc-noise_dwimap.nii.gz').touch()
+    (series.parent / f'{prefix}_stat-rms_desc-noise_dwimap.nii.gz').touch()
+    result = QSIPrepDWIIngress(dwi_file=str(series)).run()
+    assert not isdefined(result.outputs.noise_map)
+
+    stem = series.parent / f'{prefix}_stat-std_desc-noise_dwimap'
+    noise_map = stem.with_suffix('.nii.gz')
+    noise_json = stem.with_suffix('.json')
+    noise_map.touch()
+    noise_json.touch()
+    result = QSIPrepDWIIngress(dwi_file=str(series)).run()
+    assert result.outputs.noise_map == str(noise_map)
+    assert result.outputs.noise_map_json == str(noise_json)

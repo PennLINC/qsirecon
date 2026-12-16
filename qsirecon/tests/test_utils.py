@@ -1038,7 +1038,7 @@ def test_build_documentation():
     assert doc == (
         'All b-values were used for tensor fitting. '
         'Free water diffusivity was set to 3000 (mu m)^2/s. '
-        'Tensor fitting was performed with DIAG regularization.'
+        'Tensor fitting used the DIAG regression mode.'
     )
 
     # Test with a node
@@ -1050,7 +1050,7 @@ def test_build_documentation():
     assert doc == (
         'All b-values were used for tensor fitting. '
         'Free water diffusivity was set to 3000 (mu m)^2/s. '
-        'Tensor fitting was performed with DIAG regularization.'
+        'Tensor fitting used the DIAG regression mode.'
     )
 
 
