@@ -36,7 +36,7 @@ from .bids import get_bids_params
 LOGGER = logging.getLogger('nipype.interface')
 
 
-def find_qsiprep_noise_map(dwi_file):
+def find_qsiprep_noise_map(dwi_file, *, reject_ambiguous=False):
     """Find the QSIPrep noise map and sidecar matching a preprocessed DWI."""
     directory, name, _ = split_filename(str(dwi_file))
     if not name.endswith('_desc-preproc_dwi'):
@@ -46,6 +46,11 @@ def find_qsiprep_noise_map(dwi_file):
         directory, name.removesuffix('_desc-preproc_dwi') + '_stat-std_desc-noise_dwimap'
     )
     maps = glob(stem + '.nii*')
+    if len(maps) > 1 and reject_ambiguous:
+        raise ValueError(
+            f'RESTORE found multiple QSIPrep noise maps for {dwi_file}. '
+            f'Keep only the matching map from {", ".join(sorted(maps))}.'
+        )
     if len(maps) != 1:
         return {}
 

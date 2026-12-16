@@ -179,23 +179,37 @@ def test_restore_workflow_wires_noise_and_mapmri(tmp_path, monkeypatch, write_cs
     assert (cs_datasink is not None) == write_cs
     assert ('chi-squared image was saved' in workflow.visit_desc()) == write_cs
     if write_cs:
+        assert (
+            '[@cieslak2021qsiprep]. The RESTORE chi-squared image was saved'
+            in workflow.visit_desc()
+        )
         assert ('cs_file', 'in_file') in graph[fit][cs_datasink]['connect']
         assert cs_datasink.inputs.model == 'tensor'
         assert cs_datasink.inputs.param == 'chisq'
         assert cs_datasink.inputs.suffix == 'dwimap'
 
 
-@pytest.mark.parametrize('missing_sidecar', [False, True])
+@pytest.mark.parametrize(
+    ('problem', 'message'),
+    [
+        ('missing', 'requires a matching QSIPrep noise standard deviation map and JSON sidecar'),
+        ('invalid', 'RESTORE requires Quantity "sigma"'),
+        ('ambiguous', 'RESTORE found multiple QSIPrep noise maps'),
+    ],
+)
 def test_restore_warns_about_noise_map_at_build_time(
-    restore_inputs, monkeypatch, caplog, missing_sidecar
+    tmp_path, restore_inputs, monkeypatch, caplog, problem, message
 ):
     monkeypatch.setattr(config.nipype, 'omp_nthreads', 1)
-    if missing_sidecar:
+    monkeypatch.setattr(config.execution, 'output_dir', tmp_path)
+    if problem == 'missing':
         restore_inputs['noise_map_json'].unlink()
-        message = 'requires a matching QSIPrep noise standard deviation map and JSON sidecar'
-    else:
+    elif problem == 'invalid':
         restore_inputs['noise_map_json'].write_text('{"Quantity": "residual_rms"}')
-        message = 'RESTORE requires Quantity "sigma"'
+    else:
+        noise_map = restore_inputs['noise_map']
+        duplicate = noise_map.with_suffix('')
+        nb.load(noise_map).to_filename(duplicate)
 
     init_tortoise_estimator_wf(
         {'dwi_file': restore_inputs['dwi_file']},
@@ -203,6 +217,12 @@ def test_restore_warns_about_noise_map_at_build_time(
     )
     assert 'RESTORE input check' in caplog.text
     assert message in caplog.text
+    if problem == 'ambiguous':
+        assert f'{duplicate}, {noise_map}' in caplog.text
+        restore_inputs.pop('noise_map')
+        restore_inputs.pop('noise_map_json')
+        with pytest.raises(ValueError, match=message):
+            tortoise.TORTOISEConvert(prepare_restore=True, **restore_inputs).run(cwd=tmp_path)
 
 
 @pytest.mark.integration

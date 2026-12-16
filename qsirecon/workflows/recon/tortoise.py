@@ -84,11 +84,15 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
         .. workflow::
             :graph2use: orig
 
+            from pathlib import Path
             from unittest.mock import patch
             from qsirecon import config
             from qsirecon.workflows.recon.tortoise import init_tortoise_estimator_wf
 
-            with patch.object(config.nipype, 'omp_nthreads', 1):
+            with (
+                patch.object(config.nipype, 'omp_nthreads', 1),
+                patch.object(config.execution, 'output_dir', Path('.')),
+            ):
                 wf = init_tortoise_estimator_wf(
                     {}, params={'estimate_tensor': {'reg_mode': 'RESTORE'}}
                 )
@@ -167,6 +171,7 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
         estimate_tensor = pe.Node(
             EstimateTensor(**tensor_opts), name='estimate_tensor', n_procs=omp_nthreads
         )
+        save_chisq = restore and bool(qsirecon_suffix) and estimate_tensor.inputs.write_cs
 
         # Model description
         workflow.__desc__ += 'A diffusion tensor model was fit using ``EstimateTensor``. '
@@ -175,9 +180,8 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
             dwi_file = inputs_dict.get('dwi_file')
             if dwi_file and Path(dwi_file).is_file():
                 try:
-                    check_restore_noise_map(
-                        dwi_file, nb.load(dwi_file), **find_qsiprep_noise_map(dwi_file)
-                    )
+                    noise_files = find_qsiprep_noise_map(dwi_file, reject_ambiguous=True)
+                    check_restore_noise_map(dwi_file, nb.load(dwi_file), **noise_files)
                 except (OSError, ValueError, ImageFileError) as exc:
                     LOGGER.warning('RESTORE input check for %s: %s', dwi_file, exc)
 
@@ -187,6 +191,9 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
                 'the QSIPrep denoiser noise map on the preprocessed DWI grid '
                 '[@cieslak2021qsiprep]. '
             )
+            if save_chisq:
+                workflow.__desc__ += 'The RESTORE chi-squared image was saved as a derivative. '
+
             workflow.connect([
                 (inputnode, tortoise_convert, [
                     ('noise_map', 'noise_map'),
@@ -371,7 +378,7 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
                     'Diffusion tensor eigenvalues (3 volumes) from a TORTOISE tensor fit',
                 ),
             ]
-            if restore and estimate_tensor.inputs.write_cs:
+            if save_chisq:
                 tensor_datasinks.append(
                     (
                         'dt_chisq',
@@ -381,7 +388,6 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
                         'Chi-squared goodness of fit from a TORTOISE RESTORE tensor fit',
                     )
                 )
-                workflow.__desc__ += 'The RESTORE chi-squared image was saved as a derivative. '
 
             for ds_suffix, src_node, src_field, param, desc in tensor_datasinks:
                 ds_node = pe.Node(
@@ -437,4 +443,4 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
         # If not writing out scalar files, pass the working directory scalar configs
         workflow.connect([(recon_scalars, outputnode, [('scalar_info', 'recon_scalars')])])
 
-    return clean_datasinks(workflow, qsirecon_suffix) if qsirecon_suffix else workflow
+    return clean_datasinks(workflow, qsirecon_suffix)

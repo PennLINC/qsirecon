@@ -25,6 +25,7 @@ from nipype.interfaces.base import (
 from nipype.utils.filemanip import fname_presuffix
 
 from ..utils.boilerplate import ConditionalDoc
+from .ingress import find_qsiprep_noise_map
 
 LOGGER = logging.getLogger('nipype.interface')
 
@@ -158,6 +159,10 @@ class TORTOISEConvert(SimpleInterface):
     def _load_restore_noise(self, dwi_img, mask_img):
         """Validate the QSIPrep noise estimate before staging it for RESTORE."""
         source = self.inputs.dwi_file
+        if not isdefined(self.inputs.noise_map):
+            # Ingress leaves the noise-map inputs undefined when several files match.
+            find_qsiprep_noise_map(source, reject_ambiguous=True)
+
         noise_img, denoiser = check_restore_noise_map(
             source, dwi_img, self.inputs.noise_map, self.inputs.noise_map_json
         )
