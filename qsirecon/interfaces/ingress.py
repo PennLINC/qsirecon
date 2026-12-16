@@ -36,6 +36,26 @@ from .bids import get_bids_params
 LOGGER = logging.getLogger('nipype.interface')
 
 
+def find_qsiprep_noise_map(dwi_file):
+    """Find the QSIPrep noise map and sidecar matching a preprocessed DWI."""
+    directory, name, _ = split_filename(str(dwi_file))
+    if not name.endswith('_desc-preproc_dwi'):
+        return {}
+
+    stem = op.join(
+        directory, name.removesuffix('_desc-preproc_dwi') + '_stat-std_desc-noise_dwimap'
+    )
+    maps = glob(stem + '.nii*')
+    if len(maps) != 1:
+        return {}
+
+    files = {'noise_map': maps[0]}
+    sidecar = stem + '.json'
+    if op.isfile(sidecar):
+        files['noise_map_json'] = sidecar
+    return files
+
+
 class QSIPrepDWIIngressInputSpec(BaseInterfaceInputSpec):
     # DWI files
     dwi_file = File(exists=True)
@@ -87,12 +107,7 @@ class QSIPrepDWIIngress(SimpleInterface):
         self._get_if_exists('local_bvec_file', op.join(out_root, fname[:-3] + 'bvec.nii*'))
         self._get_if_exists('b_file', op.join(out_root, fname + '.b'))
         self._get_if_exists('mask_file', op.join(out_root, fname[:-11] + 'brain_mask.nii*'))
-        if fname.endswith('_desc-preproc_dwi'):
-            prefix = fname.removesuffix('_desc-preproc_dwi')
-            noise_stem = op.join(out_root, prefix + '_stat-std_desc-noise_dwimap')
-            self._get_if_exists('noise_map', noise_stem + '.nii*')
-            if 'noise_map' in self._results:
-                self._get_if_exists('noise_map_json', noise_stem + '.json')
+        self._results.update(find_qsiprep_noise_map(self.inputs.dwi_file))
         # QSIPrep >= 27 names the reference after the series it accompanies
         # (..._desc-preproc_dwiref.nii.gz), so it cannot collide with the
         # subject-level dwiref template. Older derivatives dropped the desc.

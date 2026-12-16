@@ -9,6 +9,7 @@ import os
 import os.path as op
 import subprocess
 
+import nibabel as nb
 import nilearn.image as nim
 import numpy as np
 from nipype.interfaces.base import (
@@ -26,6 +27,48 @@ from nipype.utils.filemanip import fname_presuffix
 from ..utils.boilerplate import ConditionalDoc
 
 LOGGER = logging.getLogger('nipype.interface')
+
+
+def check_restore_noise_map(dwi_file, dwi_img, noise_map=None, noise_map_json=None):
+    """Validate the RESTORE noise-map sidecar and image grid without reading voxel data."""
+    if not all(isdefined(path) and path for path in (noise_map, noise_map_json)):
+        raise ValueError(
+            f'RESTORE requires a matching QSIPrep noise standard deviation map and JSON '
+            f'sidecar (*_stat-std_desc-noise_dwimap) for {dwi_file}. Use QSIPrep 26.2.0 or '
+            'later with dwidenoise, dwidenoise2, or svht. Patch2Self provides residual RMS.'
+        )
+
+    with open(noise_map_json, encoding='utf-8') as fobj:
+        metadata = json.load(fobj)
+    if not isinstance(metadata, dict):
+        raise ValueError(
+            f'The RESTORE noise sidecar must contain a JSON object. Check {noise_map_json}.'
+        )
+
+    denoiser = metadata.get('DenoisingMethod')
+    if metadata.get('Quantity') != 'sigma' or denoiser not in (
+        'dwidenoise',
+        'dwidenoise2',
+        'svht',
+    ):
+        raise ValueError(
+            'RESTORE requires Quantity "sigma" from dwidenoise, dwidenoise2, or svht. '
+            f'Check {noise_map_json} for the noise quantity and denoising method.'
+        )
+
+    noise_img = nb.load(noise_map)
+    if len(noise_img.shape) != 3:
+        raise ValueError(
+            f'RESTORE requires one 3D noise map per DWI. {noise_map} has '
+            f'shape {noise_img.shape}. Run QSIPrep with --separate-all-dwis to produce '
+            'separate outputs for each series.'
+        )
+    if noise_img.shape != dwi_img.shape[:3] or not np.allclose(
+        noise_img.affine, dwi_img.affine, rtol=0, atol=1e-4
+    ):
+        raise ValueError(f'The RESTORE noise map must be on the same grid as {dwi_file}.')
+
+    return noise_img, denoiser
 
 
 class TORTOISEInputSpec(CommandLineInputSpec):
@@ -115,39 +158,16 @@ class TORTOISEConvert(SimpleInterface):
     def _load_restore_noise(self, dwi_img, mask_img):
         """Validate the QSIPrep noise estimate before staging it for RESTORE."""
         source = self.inputs.dwi_file
-        if not (isdefined(self.inputs.noise_map) and isdefined(self.inputs.noise_map_json)):
-            raise ValueError(
-                f'RESTORE requires a matching QSIPrep noise standard deviation map and JSON '
-                f'sidecar (*_stat-std_desc-noise_dwimap) for {source}. Use QSIPrep 26.2.0 or '
-                'later with dwidenoise, dwidenoise2, or svht. Patch2Self provides residual RMS.'
-            )
-
-        with open(self.inputs.noise_map_json, encoding='utf-8') as fobj:
-            metadata = json.load(fobj)
-        denoiser = metadata.get('DenoisingMethod')
-        if metadata.get('Quantity') != 'sigma' or denoiser not in (
-            'dwidenoise',
-            'dwidenoise2',
-            'svht',
+        noise_img, denoiser = check_restore_noise_map(
+            source, dwi_img, self.inputs.noise_map, self.inputs.noise_map_json
+        )
+        noise_img = nim.load_img(noise_img, dtype='float32')
+        if mask_img.shape != dwi_img.shape[:3] or not np.allclose(
+            mask_img.affine, dwi_img.affine, rtol=0, atol=1e-4
         ):
-            raise ValueError(
-                'RESTORE requires Quantity "sigma" from dwidenoise, dwidenoise2, or svht. '
-                f'Check {self.inputs.noise_map_json} for the noise quantity and denoising method.'
-            )
+            raise ValueError(f'The RESTORE brain mask must be on the same grid as {source}.')
 
-        noise_img = nim.load_img(self.inputs.noise_map, dtype='float32')
-        if len(noise_img.shape) != 3:
-            raise ValueError(
-                f'RESTORE requires one 3D noise map per DWI. {self.inputs.noise_map} has '
-                f'shape {noise_img.shape}. Run QSIPrep with --separate-all-dwis to produce '
-                'separate outputs for each series.'
-            )
-        for image, name in ((noise_img, 'noise map'), (mask_img, 'brain mask')):
-            if image.shape != dwi_img.shape[:3] or not np.allclose(
-                image.affine, dwi_img.affine, rtol=0, atol=1e-4
-            ):
-                raise ValueError(f'The RESTORE {name} must be on the same grid as {source}.')
-
+        # TORTOISE substitutes the in-mask median when a voxel's sigma is below one third of it.
         noise_in_mask = np.asanyarray(noise_img.dataobj)[np.asanyarray(mask_img.dataobj) > 0]
         if (
             not noise_in_mask.size
@@ -259,7 +279,6 @@ class _EstimateTensorInputSpec(_TORTOISEEstimatorInputSpec):
         usedefault=True,
         argstr='--write_CS %d',
         desc='Write the chi-squared image for nonlinear fitting modes',
-        doc=ConditionalDoc('The chi-squared image was written.'),
     )
     noise_file = File(
         exists=True,

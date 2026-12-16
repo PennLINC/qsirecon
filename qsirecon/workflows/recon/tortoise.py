@@ -5,9 +5,12 @@ TORTOISE recon workflows
 """
 
 import logging
+from pathlib import Path
 
+import nibabel as nb
 import nipype.interfaces.utility as niu
 import nipype.pipeline.engine as pe
+from nibabel.filebasedimages import ImageFileError
 from niworkflows.engine.workflows import LiterateWorkflow as Workflow
 
 from qsirecon.interfaces.tortoise import (
@@ -24,10 +27,12 @@ from qsirecon.interfaces.tortoise import (
     EstimateMAPMRI,
     EstimateTensor,
     TORTOISEConvert,
+    check_restore_noise_map,
 )
 
 from ... import config
 from ...interfaces.bids import DerivativesDataSink
+from ...interfaces.ingress import find_qsiprep_noise_map
 from ...interfaces.interchange import recon_workflow_input_fields
 from ...interfaces.recon_scalars import TORTOISEReconScalars
 from ...interfaces.reports import ScalarReport
@@ -79,15 +84,14 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
         .. workflow::
             :graph2use: orig
 
-            from pathlib import Path
+            from unittest.mock import patch
             from qsirecon import config
             from qsirecon.workflows.recon.tortoise import init_tortoise_estimator_wf
 
-            config.nipype.omp_nthreads = 1
-            config.execution.output_dir = Path('.')
-            wf = init_tortoise_estimator_wf(
-                {}, params={'estimate_tensor': {'reg_mode': 'RESTORE'}}
-            )
+            with patch.object(config.nipype, 'omp_nthreads', 1):
+                wf = init_tortoise_estimator_wf(
+                    {}, params={'estimate_tensor': {'reg_mode': 'RESTORE'}}
+                )
     """
     workflow = Workflow(name=name)
     suffix_str = f' (outputs written to qsirecon-{qsirecon_suffix})' if qsirecon_suffix else ''
@@ -127,8 +131,7 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
     omp_nthreads = config.nipype.omp_nthreads
 
     tensor_opts = params.get('estimate_tensor', {}).copy()
-    reg_mode = tensor_opts.get('reg_mode', 'WLLS')
-    restore = reg_mode == 'RESTORE'
+    restore = tensor_opts.get('reg_mode') == 'RESTORE'
     estimate_tensor_separately = params.get('estimate_tensor_separately', False)
     if estimate_tensor_separately and not tensor_opts:
         raise Exception(
@@ -160,8 +163,6 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
 
     # EstimateTensor
     if tensor_opts:
-        if reg_mode == 'WLLS':
-            tensor_opts['write_cs'] = False
         tensor_opts['num_threads'] = omp_nthreads
         estimate_tensor = pe.Node(
             EstimateTensor(**tensor_opts), name='estimate_tensor', n_procs=omp_nthreads
@@ -171,6 +172,15 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
         workflow.__desc__ += 'A diffusion tensor model was fit using ``EstimateTensor``. '
         workflow.__desc__ += build_documentation(estimate_tensor) + ' '
         if restore:
+            dwi_file = inputs_dict.get('dwi_file')
+            if dwi_file and Path(dwi_file).is_file():
+                try:
+                    check_restore_noise_map(
+                        dwi_file, nb.load(dwi_file), **find_qsiprep_noise_map(dwi_file)
+                    )
+                except (OSError, ValueError, ImageFileError) as exc:
+                    LOGGER.warning('RESTORE input check for %s: %s', dwi_file, exc)
+
             workflow.__desc__ += (
                 'RESTORE used robust nonlinear least squares with outlier rejection '
                 '[@chang2005restore]. Voxelwise noise standard deviations were taken from '
@@ -361,6 +371,18 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
                     'Diffusion tensor eigenvalues (3 volumes) from a TORTOISE tensor fit',
                 ),
             ]
+            if restore and estimate_tensor.inputs.write_cs:
+                tensor_datasinks.append(
+                    (
+                        'dt_chisq',
+                        estimate_tensor,
+                        'cs_file',
+                        'chisq',
+                        'Chi-squared goodness of fit from a TORTOISE RESTORE tensor fit',
+                    )
+                )
+                workflow.__desc__ += 'The RESTORE chi-squared image was saved as a derivative. '
+
             for ds_suffix, src_node, src_field, param, desc in tensor_datasinks:
                 ds_node = pe.Node(
                     DerivativesDataSink(
@@ -415,4 +437,4 @@ def init_tortoise_estimator_wf(inputs_dict, name='tortoise_recon', qsirecon_suff
         # If not writing out scalar files, pass the working directory scalar configs
         workflow.connect([(recon_scalars, outputnode, [('scalar_info', 'recon_scalars')])])
 
-    return clean_datasinks(workflow, qsirecon_suffix)
+    return clean_datasinks(workflow, qsirecon_suffix) if qsirecon_suffix else workflow

@@ -76,11 +76,16 @@ def test_restore_noise_conversion(tmp_path, restore_inputs, mock_bmatrix, denois
     restore_inputs['noise_map_json'].write_text(
         json.dumps({'Quantity': 'sigma', 'DenoisingMethod': denoiser})
     )
+    noise = nb.load(restore_inputs['noise_map'])
+    sigma = noise.get_fdata()
+    sigma[0, 0, 0] = 0
+    nb.Nifti1Image(sigma, noise.affine).to_filename(restore_inputs['noise_map'])
+
     outputs = _convert_for_restore(tmp_path, restore_inputs)
     noise = nb.load(outputs.noise_file)
     assert outputs.noise_file == outputs.dwi_file.removesuffix('.nii') + '_noise.nii'
     assert noise.get_data_dtype() == np.float32
-    np.testing.assert_array_equal(noise.get_fdata(), 5)
+    np.testing.assert_array_equal(noise.get_fdata(), sigma)
 
 
 @pytest.mark.parametrize(
@@ -145,13 +150,15 @@ def test_restore_estimator_stages_noise_and_collects_outputs(
     assert isdefined(outputs.cs_file) == write_cs
 
 
-def test_restore_workflow_wires_noise_and_mapmri(tmp_path, monkeypatch):
+@pytest.mark.parametrize('write_cs', [False, True])
+def test_restore_workflow_wires_noise_and_mapmri(tmp_path, monkeypatch, write_cs):
     monkeypatch.setattr(config.nipype, 'omp_nthreads', 1)
     monkeypatch.setattr(config.execution, 'output_dir', tmp_path)
     workflow = init_tortoise_estimator_wf(
         {},
+        qsirecon_suffix='TORTOISE-RESTORE',
         params={
-            'estimate_tensor': {'reg_mode': 'RESTORE'},
+            'estimate_tensor': {'reg_mode': 'RESTORE', 'write_cs': write_cs},
             'estimate_mapmri': {'map_order': 4},
             'estimate_tensor_separately': True,
         },
@@ -168,22 +175,69 @@ def test_restore_workflow_wires_noise_and_mapmri(tmp_path, monkeypatch):
     assert ('dt_file', 'dt_file') in graph[fit][get_node('estimate_mapmri')]['connect']
     assert ('am_file', 'a0_file') in graph[fit][get_node('estimate_mapmri')]['connect']
     assert '[@chang2005restore]' in workflow.visit_desc()
+    cs_datasink = get_node('ds_dt_chisq')
+    assert (cs_datasink is not None) == write_cs
+    assert ('chi-squared image was saved' in workflow.visit_desc()) == write_cs
+    if write_cs:
+        assert ('cs_file', 'in_file') in graph[fit][cs_datasink]['connect']
+        assert cs_datasink.inputs.model == 'tensor'
+        assert cs_datasink.inputs.param == 'chisq'
+        assert cs_datasink.inputs.suffix == 'dwimap'
+
+
+@pytest.mark.parametrize('missing_sidecar', [False, True])
+def test_restore_warns_about_noise_map_at_build_time(
+    restore_inputs, monkeypatch, caplog, missing_sidecar
+):
+    monkeypatch.setattr(config.nipype, 'omp_nthreads', 1)
+    if missing_sidecar:
+        restore_inputs['noise_map_json'].unlink()
+        message = 'requires a matching QSIPrep noise standard deviation map and JSON sidecar'
+    else:
+        restore_inputs['noise_map_json'].write_text('{"Quantity": "residual_rms"}')
+        message = 'RESTORE requires Quantity "sigma"'
+
+    init_tortoise_estimator_wf(
+        {'dwi_file': restore_inputs['dwi_file']},
+        params={'estimate_tensor': {'reg_mode': 'RESTORE'}},
+    )
+    assert 'RESTORE input check' in caplog.text
+    assert message in caplog.text
 
 
 @pytest.mark.integration
 @pytest.mark.tortoise_recon
 def test_restore_with_tortoise_binary(tmp_path, restore_inputs):
-    """Fit a known tensor with the TORTOISE binary used by QSIRecon's container."""
-    converted = _convert_for_restore(tmp_path, restore_inputs)
-    fit = tortoise.EstimateTensor(
-        reg_mode='RESTORE',
-        in_file=converted.dwi_file,
-        bmtxt_file=converted.bmtxt_file,
-        noise_file=converted.noise_file,
-        mask=converted.mask_file,
-        num_threads=1,
+    """Check that the staged noise map affects rejection of a corrupted DWI volume."""
+    dwi = nb.load(restore_inputs['dwi_file'])
+    signal = dwi.get_fdata(dtype=np.float32)
+    signal[..., -1] *= 0.2
+    nb.Nifti1Image(signal, dwi.affine).to_filename(restore_inputs['dwi_file'])
+
+    tensors = {}
+    for sigma in (5, 1000):
+        noise = np.full(dwi.shape[:3], sigma, dtype=np.float32)
+        noise[0, 0, 0] = 0
+        nb.Nifti1Image(noise, dwi.affine).to_filename(restore_inputs['noise_map'])
+        work_dir = tmp_path / f'sigma_{sigma}'
+        converted = _convert_for_restore(work_dir, restore_inputs)
+        fit = tortoise.EstimateTensor(
+            reg_mode='RESTORE',
+            in_file=converted.dwi_file,
+            bmtxt_file=converted.bmtxt_file,
+            noise_file=converted.noise_file,
+            mask=converted.mask_file,
+            num_threads=1,
+        )
+        outputs = pe.Node(fit, name='estimate', base_dir=str(work_dir)).run().outputs
+        assert outputs.dt_file.endswith('_R1_DT.nii')
+        assert outputs.am_file.endswith('_R1_AM.nii')
+        assert outputs.cs_file.endswith('_R1_CS.nii')
+        tensors[sigma] = nb.load(outputs.dt_file).get_fdata()
+
+    expected = np.array([1500, 500, 500, 0, 0, 0])
+    np.testing.assert_allclose(tensors[5][1, 1, 1], expected, atol=10, rtol=0)
+    np.testing.assert_allclose(tensors[5][0, 0, 0], tensors[5][1, 1, 1], atol=2, rtol=0)
+    assert np.linalg.norm(tensors[5][1, 1, 1] - expected) < np.linalg.norm(
+        tensors[1000][1, 1, 1] - expected
     )
-    outputs = pe.Node(fit, name='estimate', base_dir=str(tmp_path)).run().outputs
-    tensor = nb.load(outputs.dt_file).get_fdata()
-    np.testing.assert_allclose(tensor[1, 1, 1], [1500, 500, 500, 0, 0, 0], atol=2, rtol=0)
-    assert outputs.cs_file.endswith('_R1_CS.nii')

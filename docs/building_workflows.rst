@@ -326,6 +326,13 @@ the DWI, including the same ``space`` and ``res`` entities. The sidecar must rep
 ``Quantity: sigma`` and the denoising method. Patch2Self produces residual RMS,
 which measures a different quantity.
 
+The noise standard deviations within the brain mask must be finite and nonnegative
+with a positive median. TORTOISE substitutes that median where the local standard
+deviation is less than one third of it, including voxels with zero noise estimates.
+With a ``qsirecon_suffix``, the chi-squared fit map is saved as
+``*_model-tensor_param-chisq_dwimap.nii.gz`` by default. Set ``write_cs: false`` under
+``estimate_tensor`` to turn off this output.
+
 .. warning::
 
    QSIPrep estimates noise on the source series and brings the map onto the DWI
