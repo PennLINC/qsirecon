@@ -20,12 +20,12 @@ def test_template_map_without_transforms(monkeypatch):
     QSIPrep 26.2 writes template transforms only for the templates listed in its
     --output-spaces, which lists none by default.
     """
-    monkeypatch.setattr(config.workflow, 'infant', False)
+    monkeypatch.setattr(config.workflow, 'output_spaces', None)
     inputs_dict = {
         'dwi_file': DWI_FILE,
         'has_qsiprep_anat': True,
         'has_qsiprep_anat_transforms': False,
-        'template_output_space': None,
+        'output_space_xfms': [],
     }
 
     with pytest.raises(ValueError, match='action: template_map') as exc:
@@ -39,17 +39,13 @@ def test_template_map_without_transforms(monkeypatch):
 
 
 def test_template_map_without_infant_transforms(monkeypatch):
-    """With --infant, the error explains how to select QSIPrep's cohort-named transforms.
-
-    QSIPrep names them ``from-ACPC_to-MNIInfant+<cohort>``, which the default query for
-    ``MNIInfant`` does not match, so rerunning QSIPrep would not help.
-    """
-    monkeypatch.setattr(config.workflow, 'infant', True)
+    """The error names the template and cohort that were requested with --output-spaces."""
+    monkeypatch.setattr(config.workflow, 'output_spaces', ['MNIInfant:cohort-2'])
     inputs_dict = {
         'dwi_file': DWI_FILE,
         'has_qsiprep_anat': True,
         'has_qsiprep_anat_transforms': False,
-        'template_output_space': None,
+        'output_space_xfms': [],
     }
 
     with pytest.raises(ValueError, match='action: template_map') as exc:
@@ -57,19 +53,40 @@ def test_template_map_without_infant_transforms(monkeypatch):
 
     message = str(exc.value)
     assert 'between AC-PC and MNIInfant space' in message
-    assert '--bids-filter-file' in message
-    assert '"to": "MNIInfant+2"' in message
-    assert 'Rerun QSIPrep' not in message
+    assert 'Rerun QSIPrep with MNIInfant:cohort-2 in --output-spaces' in message
+    assert '--bids-filter-file' not in message
+
+
+def test_template_map_without_requested_transforms(monkeypatch):
+    """The error names every requested template once, whatever its resolutions."""
+    monkeypatch.setattr(
+        config.workflow,
+        'output_spaces',
+        ['MNIInfant:cohort-auto:res-1:res-2mm', 'MNI152NLin6Asym'],
+    )
+    inputs_dict = {
+        'dwi_file': DWI_FILE,
+        'has_qsiprep_anat': True,
+        'has_qsiprep_anat_transforms': False,
+        'output_space_xfms': [],
+    }
+
+    with pytest.raises(ValueError, match='action: template_map') as exc:
+        init_scalar_to_template_wf(inputs_dict, name='template_map')
+
+    message = str(exc.value)
+    assert 'between AC-PC and MNIInfant, MNI152NLin6Asym space' in message
+    assert 'Rerun QSIPrep with MNIInfant MNI152NLin6Asym in --output-spaces' in message
 
 
 def test_template_map_without_anatomical_data(monkeypatch):
     """Without anatomical data, the error says that nothing can be mapped to a template."""
-    monkeypatch.setattr(config.workflow, 'infant', False)
+    monkeypatch.setattr(config.workflow, 'output_spaces', None)
     inputs_dict = {
         'dwi_file': DWI_FILE,
         'has_qsiprep_anat': False,
         'has_qsiprep_anat_transforms': False,
-        'template_output_space': None,
+        'output_space_xfms': [],
     }
 
     with pytest.raises(ValueError, match='--anat-modality none') as exc:
@@ -143,39 +160,36 @@ def test_template_mapper_skips_multi_volume_images(tmp_path, monkeypatch, warped
     assert '(3, 4, 5, 22)' in warnings[0]
 
 
-def test_template_mapper_skips_tensor_components(tmp_path, warped):
-    """DSI Studio's tensor components are skipped, and its other tensor maps are still mapped.
-
-    Each component is a 3D image, but warping them separately does not rotate the tensor.
-    """
-    components = ['txx', 'txy', 'txz', 'tyy', 'tyz', 'tzz']
-    files = {}
-    for param in ['dti_fa', *components]:
+def test_template_mapper_skips_reorient_on_resample(tmp_path, warped):
+    """Maps flagged with reorient_on_resample are skipped by TemplateMapper."""
+    paths = {}
+    recon_scalars = []
+    for param, reorient in [('fa', False), ('txx', True)]:
         path = tmp_path / f'{param}.nii.gz'
         nb.Nifti1Image(np.ones((3, 4, 5), dtype=np.float32), np.eye(4)).to_filename(path)
-        files[f'{param}_file'] = str(path)
+        paths[param] = str(path)
+        entry = {'path': str(path), 'bids': {'model': 'tensor', 'param': param}}
+        if reorient:
+            entry['reorient_on_resample'] = True
+        recon_scalars.append(entry)
 
     transform = tmp_path / 'xfm.h5'
     transform.touch()
     work_dir = tmp_path / 'work'
     work_dir.mkdir()
 
-    dwi_file = tmp_path / DWI_FILE
-    dwi_file.touch()
-    scalars = DSIStudioReconScalars(
-        source_file=str(dwi_file),
-        qsirecon_suffix='DSIStudio',
-        **files,
-    )
-    scalar_info = scalars.run(cwd=str(work_dir)).outputs.scalar_info
-    assert len(scalar_info) == len(files)
-
     mapper = scalar_mapping.TemplateMapper(
-        recon_scalars=scalar_info,
-        template_reference_image=files['dti_fa_file'],
+        recon_scalars=recon_scalars,
+        template_reference_image=paths['fa'],
         to_template_transform=str(transform),
         template_space='MNI152NLin2009cAsym',
     )
     mapper.run(cwd=str(work_dir))
 
-    assert warped == [files['dti_fa_file']]
+    assert warped == [paths['fa']]
+
+
+def test_dsistudio_recon_scalars_excludes_tensor_components():
+    """DSI Studio tensor components (txx..tzz) are excluded from DSIStudioReconScalars."""
+    for component in ('txx', 'txy', 'txz', 'tyy', 'tyz', 'tzz'):
+        assert f'{component}_file' not in DSIStudioReconScalars.scalar_metadata

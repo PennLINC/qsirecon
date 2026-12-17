@@ -69,6 +69,11 @@ nodes:
     qsirecon_suffix: SS3TAutoTrack
     software: DSI Studio
 
+-   action: bundle_shape
+    input: autotrack_fod
+    name: bundle_shape
+    software: qsirecon
+
 # Uncomment to map scalar maps to template space
 # -   action: template_map
 #     input: qsirecon

@@ -1,5 +1,62 @@
 # What's New
 
+## 26.1.0rc1 (December 16, 2026)
+
+### 🛠 Breaking Changes
+
+* Drop --recon-spec-aux-files and use absolute paths in the recon spec by @tsalo in https://github.com/PennLINC/qsirecon/pull/422
+* Replace `--output-resolution` and `--infant` with `--output-spaces` by @tsalo in https://github.com/PennLINC/qsirecon/pull/425
+
+### 🎉 Exciting New Features
+
+* Add RSI scalar maps from the ABCD Study implementation by @mattcieslak in https://github.com/PennLINC/qsirecon/pull/412
+* Add recon workflows for DIPY's FORCE estimator by @mattcieslak in https://github.com/PennLINC/qsirecon/pull/396
+* Fan template-space scalar maps out over every requested output space by @tsalo in https://github.com/PennLINC/qsirecon/pull/428
+* Parse --atlases like --output-spaces, with per-atlas selectors by @tsalo in https://github.com/PennLINC/qsirecon/pull/429
+* Add MPAT as a tractography option by @tsalo in https://github.com/PennLINC/qsirecon/pull/433
+* Add a CPU-only TractSeg recon action by @tsalo in https://github.com/PennLINC/qsirecon/pull/459
+* Add `trx-shape` metrics by @smeisler in https://github.com/PennLINC/qsirecon/pull/464
+
+### 🐛 Bug Fixes
+
+* Keep FORCE simulations out of the read-only image by @tsalo in https://github.com/PennLINC/qsirecon/pull/419
+* Keep FORCE scratch arrays out of /tmp by @tsalo in https://github.com/PennLINC/qsirecon/pull/420
+* Generalize anatomical handling to T1w or T2w and fix the fallback paths by @tsalo in https://github.com/PennLINC/qsirecon/pull/410
+* Apply the BIDS filter file's "dwi" entry to DWI selection by @tsalo in https://github.com/PennLINC/qsirecon/pull/431
+* Put rec- before dir- in output names by @tsalo in https://github.com/PennLINC/qsirecon/pull/441
+* Prefer space-ACPC anatomicals when QSIPrep also wrote unaligned copies by @tsalo in https://github.com/PennLINC/qsirecon/pull/438
+* Explain missing template transforms in the template_map error by @tsalo in https://github.com/PennLINC/qsirecon/pull/439
+* Pair DWIs with anatomical images from their own subject by @tsalo in https://github.com/PennLINC/qsirecon/pull/448
+* Cache the ORG-800 atlas in the Docker image by @tsalo in https://github.com/PennLINC/qsirecon/pull/452
+* Fix --skip-odf-reports crashing workflow construction by @tsalo in https://github.com/PennLINC/qsirecon/pull/456
+* Fix BIDS filter and --session-id handling by @tsalo in https://github.com/PennLINC/qsirecon/pull/457
+* Match DSI Studio connectivity regions to the atlas by name by @tsalo in https://github.com/PennLINC/qsirecon/pull/453
+* Make QSIPrep tissue probability maps optional for pyAFQ by @tsalo in https://github.com/PennLINC/qsirecon/pull/455
+* Stop running ACT pipelines without a 5tt image by @tsalo in https://github.com/PennLINC/qsirecon/pull/451
+* Skip multi-volume images when mapping scalars to templates and bundles by @tsalo in https://github.com/PennLINC/qsirecon/pull/450
+
+### Other Changes
+
+* Warn about flagged and outdated versions at runtime by @tsalo in https://github.com/PennLINC/qsirecon/pull/407
+* Update contributing guidelines and PR template by @tsalo in https://github.com/PennLINC/qsirecon/pull/411
+* Skip PR template checks on Dependabot PRs and validate fork lockfiles read-only by @tsalo in https://github.com/PennLINC/qsirecon/pull/415
+* Stop the lockfile workflow from committing version-only churn by @tsalo in https://github.com/PennLINC/qsirecon/pull/416
+* Split lockfile automation so PR code never runs with a write token by @tsalo in https://github.com/PennLINC/qsirecon/pull/430
+* Stop passing pyAFQ a transform it never uses by @tsalo in https://github.com/PennLINC/qsirecon/pull/427
+* Replace recon_plot with TRXViz rendering for ODF and peak reports by @tsalo in https://github.com/PennLINC/qsirecon/pull/432
+* Update the CSDSI SH orders by @tsalo in https://github.com/PennLINC/qsirecon/pull/435
+* Bump pyAFQ to 3.4 by @36000 in https://github.com/PennLINC/qsirecon/pull/418
+* Download AtlasPack 0.2.0 from its GitHub release by @tsalo in https://github.com/PennLINC/qsirecon/pull/437
+* Rebuild the base image for AtlasPack 0.2.0 by @tsalo in https://github.com/PennLINC/qsirecon/pull/443
+* Stop reusing stale test images in CircleCI by @tsalo in https://github.com/PennLINC/qsirecon/pull/442
+* Drop unused CUDA and FreeSurfer Synth* pieces from the base image by @tsalo in https://github.com/PennLINC/qsirecon/pull/460
+* Collect methods text from pyAFQ, MPAT, DSI Studio and MRtrix3 workflows by @tsalo in https://github.com/PennLINC/qsirecon/pull/463
+* TractSeg tractography, fix QSIRecon caching, additional tensor outputs that aren't mapped to bundles by @smeisler in https://github.com/PennLINC/qsirecon/pull/462
+* Add TORTOISE RESTORE tensor fitting  by @smeisler in https://github.com/PennLINC/qsirecon/pull/465
+
+**Full Changelog**: https://github.com/PennLINC/qsirecon/compare/26.0.1...26.1.0rc1
+
+
 ## 26.0.1 (September 29, 2026)
 
 ### 🐛 Bug Fixes

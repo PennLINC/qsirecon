@@ -293,6 +293,60 @@ so mount the files there.
 Then pass the spec's file path to ``--recon-spec``.
 
 
+.. _tortoise_restore:
+
+TORTOISE RESTORE tensor fitting
+===============================
+
+Set ``estimate_tensor.reg_mode`` to ``RESTORE`` in a TORTOISE reconstruction node
+to fit the diffusion tensor with robust outlier rejection :footcite:p:`chang2005restore`.
+Save the following as a YAML file and pass it to ``--recon-spec``.
+Choose the ``bval_cutoff`` in s/mm² for the shells you intend to fit.
+
+.. code-block:: yaml
+
+  name: tortoise_restore
+  anatomical: []
+  nodes:
+  - name: restore_tensor
+    software: TORTOISE
+    action: estimate
+    input: qsirecon
+    qsirecon_suffix: TORTOISE-RESTORE
+    parameters:
+      estimate_tensor:
+        reg_mode: RESTORE
+        bval_cutoff: 1200
+
+RESTORE needs a brain mask and a single 3D noise standard deviation map on the
+preprocessed DWI grid. Use QSIPrep 26.2.0 or later with ``--denoise-method`` set to
+``dwidenoise``, ``dwidenoise2``, or ``svht``. QSIRecon looks for the matching
+``*_stat-std_desc-noise_dwimap.nii.gz`` and JSON sidecar in the same directory as
+the DWI, including the same ``space`` and ``res`` entities. The sidecar must report
+``Quantity: sigma`` and the denoising method. Patch2Self produces residual RMS,
+which measures a different quantity.
+
+The noise standard deviations within the brain mask must be finite and nonnegative
+with a positive median. TORTOISE substitutes that median where the local standard
+deviation is less than one third of it, including voxels with zero noise estimates.
+With a ``qsirecon_suffix``, the chi-squared fit map is saved as
+``*_model-tensor_param-chisq_dwimap.nii.gz`` by default. Set ``write_cs: false`` under
+``estimate_tensor`` to turn off this output.
+
+.. warning::
+
+   QSIPrep estimates noise on the source series and brings the map onto the DWI
+   output grid. Resampling changes the noise in the images being fit, so the map
+   is an approximation for RESTORE's outlier rejection. A DWI that combines
+   multiple source series can have a 4D stack of noise maps, and averaging
+   phase-encoding pairs can leave the DWI without a map. Use an output with a
+   single 3D map for RESTORE. QSIPrep's ``--separate-all-dwis`` option can keep
+   the source series separate.
+
+To use the RESTORE tensor and baseline image to initialize MAPMRI, add
+``estimate_mapmri: {map_order: 4}`` and ``estimate_tensor_separately: true`` under
+``parameters``, alongside ``estimate_tensor``.
+
 .. _connecting_nodes:
 
 Connecting Nodes
@@ -367,12 +421,58 @@ By listing the names of the scalar-producing nodes in the ``"scalars_from"`` fie
 you will end up with the scalars in both subject native and template space in the
 output directory for each node that produces the scalars.
 
+The template spaces, and the voxel sizes of the maps written in them, are the ones
+requested with ``--output-spaces`` (see :ref:`output_spaces`).
+The scalars are written once for each requested space and resolution.
+
 Only 3D scalar maps are mapped to the template.
 Images with more than one volume, such as the MAPMRI coefficients
 (``param-mapcoeffs``), are skipped with a warning and are only written in subject
 native space.
 The tensor components from DSI Studio (``param-txx`` to ``param-tzz``) are also only written
 in subject native space, because warping them separately would not rotate the tensor.
+
+.. _bundle_shape:
+
+Measuring bundle shape
+----------------------
+
+Bundle shape is measured by default in ``dsi_studio_autotrack``, ``ss3t_fod_autotrack``,
+the pyAFQ tractometry presets, and ``mrtrix_multishell_msmt_tractseg``. In a custom spec,
+add a ``bundle_shape`` node and set ``input`` to the name of the tractography node.
+The shape node inherits the tractography node's ``qsirecon_suffix``, which must be set
+on the tractography node. The built-in ``dsi_studio_autotrack`` spec uses this configuration.
+
+.. code-block:: yaml
+
+  - action: bundle_shape
+    input: autotrackgqi
+    name: bundle_shape
+    software: qsirecon
+
+The table and its JSON sidecar are written to the tractography workflow's derivative
+dataset, under the same subject and session ``dwi/`` directory. With the example node
+name, the files end in ``_desc-bundleshape_bundlestats.tsv`` and
+``_desc-bundleshape_bundlestats.json``. Each row contains the original bundle name,
+the alphanumeric ``bundle_label``, the number of streamlines, and the whole-bundle measures.
+For DSI Studio and TractSeg, ``bundle_label`` matches the ``bundle-<label>`` entity in the
+streamline filename. The table omits bundles for which these workflows produce no tractogram.
+If the tracking workflow produces no bundles, the table contains only the header.
+Undefined measures are written as ``n/a``. If trx-shape fails on an individual bundle or
+returns invalid output, QSIRecon logs the error and records the bundle's streamline count
+with ``n/a`` measures. If every bundle with streamlines fails, the shape node raises an error.
+
+The measures come from trx-shape :footcite:p:`trxshape`, which implements Fang-Cheng
+Yeh's shape descriptors :footcite:p:`autotrack` and uses Scilpy conventions for span and
+endpoint radius and irregularity :footcite:p:`scilpy`. trx-shape estimates volume and
+surface area on a fixed, world-aligned grid. The trx-shape CLI uses a fixed profile raster
+spacing of 1 mm. The JSON records the estimator settings,
+column definitions, units, software version, and references. The first streamline orients
+each bundle's centroid, so ``start``, ``end``, and the ordering of quarters may vary
+across scans of the same anatomical bundle. DSI Studio's AutoTrack CSV continues to be
+available alongside the trx-shape TSV.
+
+QSIRecon container images that include this workflow ship with ``trx-shape``.
 
 .. _scalars_to_bundles:
 

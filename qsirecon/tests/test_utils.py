@@ -56,7 +56,6 @@ def test_collect_anatomical_data(tmp_path_factory):
         subject_id='01',
         session_id=_session_filter,
         needs_anat_transform=False,
-        infant_mode=False,
         bids_filters={},
     )
     assert highres_anat_status['has_qsiprep_anat'] is True
@@ -64,9 +63,13 @@ def test_collect_anatomical_data(tmp_path_factory):
     # These are collected
     assert anat_data['acpc_preproc'] is not None
     assert anat_data['acpc_brain_mask'] is not None
-    assert anat_data['acpc_to_template_xfm'] is not None
-    assert anat_data['template_to_acpc_xfm'] is not None
     assert anat_data['acpc_aseg'] is not None
+    # The transforms to templates are resolved for the output spaces, not returned as files
+    assert 'acpc_to_template_xfm' not in anat_data
+    assert 'template_to_acpc_xfm' not in anat_data
+    (space_xfms,) = highres_anat_status['output_space_xfms']
+    assert space_xfms['space'] == 'MNI152NLin2009cAsym'
+    assert len(space_xfms['acpc_to_template_xfm']) == 1
     # A number of inputs are not collected
     assert anat_data['acpc_aparc'] is None
     assert anat_data['acpc_csf_probseg'] is None
@@ -423,7 +426,6 @@ def test_collect_anatomical_data_multimodal(tmp_path_factory):
         subject_id='01',
         session_id=Query.NONE,
         needs_anat_transform=True,
-        infant_mode=False,
         bids_filters={},
     )
     assert status['has_qsiprep_anat'] is True
@@ -437,7 +439,6 @@ def test_collect_anatomical_data_multimodal(tmp_path_factory):
         subject_id='01',
         session_id=Query.NONE,
         needs_anat_transform=True,
-        infant_mode=False,
         bids_filters={'acpc_preproc': {'suffix': 'T2w'}},
     )
     assert status['has_qsiprep_anat'] is True
@@ -457,7 +458,6 @@ def test_collect_anatomical_data_t2w_only(tmp_path_factory):
         subject_id='01',
         session_id=Query.NONE,
         needs_anat_transform=True,
-        infant_mode=False,
         bids_filters={},
     )
     assert status['has_qsiprep_anat'] is True
@@ -479,7 +479,6 @@ def test_collect_anatomical_data_duplicate_error(tmp_path_factory):
             subject_id='01',
             session_id=Query.NONE,
             needs_anat_transform=False,
-            infant_mode=False,
             bids_filters={'acpc_preproc': {'suffix': 'T2w', 'desc': ['preproc', 'unfatsat']}},
         )
 
@@ -496,6 +495,12 @@ def test_collect_anatomical_data_missing_transform_error(tmp_path_factory):
         't2w_anat.yml',
         'test_collect_anatomical_data_missing_transform_error',
     )
+    # Leave the dataset without any template transforms. (A dataset that has transforms
+    # for another template is covered in test_utils_spaces.py and test_utils_transforms.py.)
+    for xfm in layout.get(suffix='xfm', extension='.h5', return_type='file'):
+        os.remove(xfm)
+
+    layout = BIDSLayout(layout.root, validate=False, config=['bids', 'derivatives'])
 
     with pytest.raises(ValueError, match='no "acpc_to_template_xfm" file was found') as exc:
         xbids.collect_anatomical_data(
@@ -503,27 +508,24 @@ def test_collect_anatomical_data_missing_transform_error(tmp_path_factory):
             subject_id='01',
             session_id=Query.NONE,
             needs_anat_transform=True,
-            infant_mode=True,
             bids_filters={},
         )
 
     message = str(exc.value)
-    assert "'to': 'MNIInfant'" in message
+    assert "'suffix': 'xfm'" in message
     assert '(none)' in message
 
     # Without the requirement, the missing transform only clears the status flag.
-    anat_data, status = xbids.collect_anatomical_data(
+    _, status = xbids.collect_anatomical_data(
         layout=layout,
         subject_id='01',
         session_id=Query.NONE,
         needs_anat_transform=False,
-        infant_mode=True,
         bids_filters={},
     )
     assert status['has_qsiprep_anat'] is True
     assert status['has_qsiprep_anat_transforms'] is False
-    assert status['template_output_space'] is None
-    assert anat_data['acpc_to_template_xfm'] is None
+    assert status['output_space_xfms'] == []
 
 
 def test_collect_anatomical_data_native_frame_anat(tmp_path_factory):
@@ -544,7 +546,6 @@ def test_collect_anatomical_data_native_frame_anat(tmp_path_factory):
         subject_id='01',
         session_id=Query.NONE,
         needs_anat_transform=True,
-        infant_mode=False,
         bids_filters={},
     )
     assert status['has_qsiprep_anat'] is True
@@ -577,7 +578,6 @@ def test_collect_anatomical_data_no_space_anat(tmp_path_factory):
         subject_id='01',
         session_id=Query.NONE,
         needs_anat_transform=False,
-        infant_mode=False,
         bids_filters={},
     )
     assert status['has_qsiprep_anat'] is True
@@ -623,7 +623,9 @@ def test_collect_anatomical_data_no_session():
     )
     assert anat_data == {}
     assert status == {
-        'template_output_space': None,
+        'output_space_xfms': [],
+        'odf_rois_to_acpc_xfm': None,
+        'template_xfm_edges': [],
         'has_qsiprep_anat': False,
         'has_qsiprep_anat_transforms': False,
         'has_qsiprep_probsegs': False,
@@ -1036,7 +1038,7 @@ def test_build_documentation():
     assert doc == (
         'All b-values were used for tensor fitting. '
         'Free water diffusivity was set to 3000 (mu m)^2/s. '
-        'Tensor fitting was performed with DIAG regularization.'
+        'Tensor fitting used the DIAG regression mode.'
     )
 
     # Test with a node
@@ -1048,7 +1050,7 @@ def test_build_documentation():
     assert doc == (
         'All b-values were used for tensor fitting. '
         'Free water diffusivity was set to 3000 (mu m)^2/s. '
-        'Tensor fitting was performed with DIAG regularization.'
+        'Tensor fitting used the DIAG regression mode.'
     )
 
 
