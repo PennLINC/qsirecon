@@ -33,6 +33,32 @@ def _kill_worker(value):
     os.kill(os.getpid(), signal.SIGKILL)
 
 
+def _kill_worker_after_start(value):
+    """Kill the worker once the file ``value`` shows that the other node has started."""
+    import os
+    import signal
+    import time
+
+    for _ in range(200):
+        if os.path.exists(value):
+            break
+
+        time.sleep(0.1)
+
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
+def _start_and_sleep(value):
+    """Create the file ``value``, then run long enough to be running when the pool breaks."""
+    import time
+
+    with open(value, 'w') as fobj:
+        fobj.write('started')
+
+    time.sleep(30)
+    return value
+
+
 class _MandatoryInputSpec(BaseInterfaceInputSpec):
     value = traits.Int(mandatory=True, desc='an input that the tests leave unset')
 
@@ -166,6 +192,32 @@ def test_independent_nodes_run_after_killed_worker(tmp_path, multiproc_config, f
     work_dir = tmp_path / 'work' / 'test_wf'
     assert (work_dir / 'independent' / 'result_independent.pklz').exists()
     assert not (work_dir / 'dependent').exists()
+
+
+def test_killed_worker_fails_concurrent_nodes(tmp_path, multiproc_config, fail_on_hang):
+    """A dead worker also fails the nodes running beside it, and their crash files say so.
+
+    Python stops the whole pool when one of its workers dies, so these nodes cannot be saved.
+    """
+    config.nipype.nprocs = 2
+    # With forkserver, Python starts a worker for each task as it arrives, so the second task
+    # can wait for the first worker if the second one is slow to start. Fork starts both at once.
+    config.nipype.plugin_args['mp_context'] = 'fork'
+    started = str(tmp_path / 'bystander_started')
+    killed = _function_node(_kill_worker_after_start, 'killed')
+    killed.inputs.value = started
+    bystander = _function_node(_start_and_sleep, 'bystander')
+    bystander.inputs.value = started
+    workflow = _init_test_wf(tmp_path, [killed, bystander])
+
+    # Nipype reports more than one failure without their messages
+    with pytest.raises(RuntimeError):
+        workflow.run(**config.nipype.get_plugin())
+
+    for node_name in ('killed', 'bystander'):
+        crash_text = _get_crash_text(tmp_path, node_name)
+        assert 'This node may not be the one whose worker died' in crash_text
+        assert 'BrokenProcessPool' in crash_text
 
 
 def test_successful_workflow(tmp_path, multiproc_config, fail_on_hang):

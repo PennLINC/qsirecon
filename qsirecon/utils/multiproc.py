@@ -11,6 +11,11 @@ from nipype import logging
 from nipype.pipeline.plugins.multiproc import MultiProcPlugin, process_initializer
 
 LOGGER = logging.getLogger('nipype.workflow')
+BROKEN_POOL_NOTE = (
+    'A worker process died abruptly, so every node that was running or waiting in the same pool '
+    'failed with it. This node may not be the one whose worker died. If several nodes failed at '
+    'the same time, look for the one that may have run out of memory.\n\n'
+)
 
 
 class QSIReconMultiProcPlugin(MultiProcPlugin):
@@ -24,6 +29,13 @@ class QSIReconMultiProcPlugin(MultiProcPlugin):
     This class turns those exceptions into failed results, so that the node is handled like any
     other failed node: it gets a crash file, its dependents do not run, and the run raises an
     error.
+
+    A worker that dies breaks the whole pool: Python stops the other workers too, and every task
+    that was running or waiting in the pool fails with ``BrokenProcessPool``. Each of those nodes
+    gets a crash file, although only one of them caused the failure, and none of them is rerun.
+    Their crash files start with a note that says so. Tasks submitted after the pool broke run in
+    a new pool, which only matters when ``stop_on_first_crash`` is off; QSIRecon always turns it
+    on.
 
     It can be dropped once https://github.com/nipy/nipype/pull/3802, which this class follows,
     is in the pinned Nipype version.
@@ -51,9 +63,13 @@ class QSIReconMultiProcPlugin(MultiProcPlugin):
         if error is None:
             return None
 
+        traceback = format_exception(error)
+        if isinstance(error, BrokenProcessPool):
+            traceback.insert(0, BROKEN_POOL_NOTE)
+
         return {
             'result': None,
-            'traceback': format_exception(error),
+            'traceback': traceback,
             'taskid': taskid,
         }
 
@@ -62,7 +78,7 @@ class QSIReconMultiProcPlugin(MultiProcPlugin):
             return super()._submit_job(node, updatehash=updatehash)
         except BrokenProcessPool:
             # A dead worker breaks the pool for good. The tasks it took down are reported by
-            # _get_result, and the rest of the workflow runs in a new pool.
+            # _get_result, and the tasks submitted from now on run in a new pool.
             LOGGER.warning('A worker process died abruptly. Starting a new pool of workers.')
             self.pool.shutdown(wait=False)
             self.pool = ProcessPoolExecutor(
