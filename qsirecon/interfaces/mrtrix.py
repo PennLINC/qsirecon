@@ -38,6 +38,7 @@ from nipype.utils.filemanip import fname_presuffix, split_filename, which
 from scipy.io.matlab import loadmat, savemat
 
 from ..utils.misc import mrtrix_response_function_to_bids
+from ..utils.multiproc import QSIReconMultiProcPlugin
 
 LOGGER = logging.getLogger('nipype.interface')
 RC3_ROOT = which('average_response')  # Only exists in RC3
@@ -977,15 +978,14 @@ class MRTrixAtlasGraph(SimpleInterface):
         workflow.config['execution']['remove_unnecessary_outputs'] = 'false'
         workflow.base_dir = cwd
         if nthreads > 1:
-            plugin_settings = {
-                'plugin': 'MultiProc',
-                'plugin_args': {
+            plugin = QSIReconMultiProcPlugin(
+                plugin_args={
                     'raise_insufficient': False,
                     'maxtasksperchild': 1,
                     'n_procs': nthreads,
                 },
-            }
-            wf_result = workflow.run(**plugin_settings)
+            )
+            wf_result = workflow.run(plugin=plugin)
         else:
             wf_result = workflow.run()
 

@@ -356,6 +356,13 @@ class nipype(_Config):
             out['plugin_args']['n_procs'] = int(cls.nprocs)
             if cls.memory_gb:
                 out['plugin_args']['memory_gb'] = float(cls.memory_gb)
+
+        if cls.plugin == 'MultiProc':
+            from .utils.multiproc import QSIReconMultiProcPlugin
+
+            # Nipype takes the arguments from the plugin when it gets an object.
+            out['plugin'] = QSIReconMultiProcPlugin(plugin_args=out['plugin_args'])
+
         return out
 
     @classmethod
