@@ -53,15 +53,16 @@ The entry for this in the ``"nodes"`` list could look like:
       parameters:
           fod:
               algorithm: msmt_csd
-              max_sh:
-              - 8
-              - 8
-              - 8
+              max_sh: [8, 0, 0]
           mtnormalize: true
           response:
               algorithm: dhollander
       qsirecon_suffix: MRtrix3_act-HSVS
       software: MRTrix3
+
+The built-in MSMT-CSD workflows use ``max_sh: [8, 0, 0]`` in WM, GM, CSF order.
+This allows directional variation in white matter and models gray matter and CSF
+as isotropic compartments with one coefficient each.
 
 *QSIRecon* figures out which software to use based on the values specified
 for ``"software"`` and ``"action"``. The full list of recognized actions
@@ -69,6 +70,37 @@ for each software package can be found in
 :meth:`qsirecon.workflows.build_workflow.workflow_from_spec`.
 All nodes must have a ``name`` element, this serves
 as an id for this node and is used for :ref:`passing_downstream`.
+
+
+Two-tissue MSMT-CSD for infant data
+====================================
+
+For multi-shell scans with little contrast between white and gray matter,
+you can fit white matter (WM) and cerebrospinal fluid (CSF) alone.
+For example, replace the ``parameters`` of the ``msmt_csd`` node in
+``mrtrix_multishell_msmt_noACT`` with the following settings.
+
+.. code-block:: yaml
+
+  parameters:
+      response:
+          algorithm: dhollander
+          fa: 0.1
+      fod:
+          algorithm: msmt_csd
+          include_gm: false
+          max_sh: [8, 0]
+      mtnormalize: true
+
+``response.fa`` sets the FA threshold for the initial WM selection in
+``dwi2response dhollander``. Omitting it uses the command's default (0.2).
+Dhollander still estimates and saves all three response functions.
+
+``fod.include_gm`` defaults to ``true``. Setting it to ``false`` makes MSMT-CSD
+fit only WM and CSF. Only those two images are normalized and saved, and the
+WM FOD remains available to downstream tractography.
+The two ``max_sh`` values specify the maximum spherical harmonic orders for WM and CSF.
+If you keep the built-in three-element list, *QSIRecon* skips the middle (GM) value.
 
 
 .. _precomputed_response_functions:
@@ -90,6 +122,7 @@ MRtrix-format response function file:
       parameters:
           fod:
               algorithm: msmt_csd
+              max_sh: [8, 0, 0]
           mtnormalize: true
           response:
               algorithm: precomputed
@@ -105,8 +138,10 @@ so mount the directory holding the response functions at the matching location
 (e.g., ``-v /path/to/my/responses:/responses:ro`` for Docker,
 or ``-B /path/to/my/responses:/responses`` for Apptainer/Singularity).
 
-Multi-tissue FOD algorithms (``msmt_csd`` and ``ss3t``) need all three of
+By default, ``msmt_csd`` and ``ss3t`` need all three of
 ``wm_txt``, ``gm_txt``, and ``csf_txt``.
+Two-tissue MSMT-CSD (``fod: {algorithm: msmt_csd, include_gm: false}``) needs only
+``wm_txt`` and ``csf_txt``.
 Single-tissue CSD (``fod: {algorithm: csd}``) needs only ``wm_txt``.
 *QSIRecon* checks this, and that the paths are absolute, when it builds the workflow.
 
