@@ -248,8 +248,45 @@ class _TORTOISEEstimatorInputSpec(TORTOISEInputSpec):
     )
     inclusion_file = File(exists=True, argstr='--inclusion %s')
     voxelwise_bmat_file = File(
-        exists=True, desc='Use voxelwise Bmatrices for gradient non-linearity correction'
+        exists=True,
+        argstr='--use_voxelwise_bmat %d',
+        copyfile=False,
+        desc=(
+            'Voxelwise b-matrices for gradient nonlinearity correction, staged as '
+            '<input stem>_vbmat.nii (6 volumes per DWI volume) or as a gradient deviation '
+            'tensor named <input stem>_graddev.nii (9 volumes). TORTOISE reads it by file '
+            'name from beside the input DWI and prefers the graddev file when both exist.'
+        ),
     )
+
+
+class _TORTOISEEstimatorCommandLine(TORTOISEReconCommandLine):
+    """Check and flag the voxelwise b-matrices that TORTOISE estimators find by file name."""
+
+    def _run_interface(self, runtime):
+        if isdefined(self.inputs.voxelwise_bmat_file):
+            # TORTOISE reads the first of these that exists and, if neither does,
+            # fits without voxelwise b-matrices and only prints a message.
+            candidates = [
+                fname_presuffix(self.inputs.in_file, use_ext=False, suffix=suffix)
+                for suffix in ('_graddev.nii', '_vbmat.nii')
+            ]
+            read_by_tortoise = next((path for path in candidates if op.isfile(path)), None)
+            if read_by_tortoise is None or not op.samefile(
+                read_by_tortoise, self.inputs.voxelwise_bmat_file
+            ):
+                raise ValueError(
+                    f'TORTOISE reads voxelwise b-matrices from {candidates[0]} or, if that is '
+                    f'absent, from {candidates[1]}. It would not read '
+                    f'{self.inputs.voxelwise_bmat_file}: name the file to match the input DWI.'
+                )
+        return super()._run_interface(runtime)
+
+    def _format_arg(self, name, spec, value):
+        if name == 'voxelwise_bmat_file':
+            # The file is staged by name; the flag only switches its use on.
+            return spec.argstr % 1
+        return super()._format_arg(name, spec, value)
 
 
 class _EstimateTensorInputSpec(_TORTOISEEstimatorInputSpec):
@@ -298,7 +335,7 @@ class _EstimateTensorOutputSpec(TraitedSpec):
     cs_file = File(exists=True)
 
 
-class EstimateTensor(TORTOISEReconCommandLine):
+class EstimateTensor(_TORTOISEEstimatorCommandLine):
     input_spec = _EstimateTensorInputSpec
     output_spec = _EstimateTensorOutputSpec
     _cmd = 'EstimateTensor'
@@ -330,8 +367,6 @@ class EstimateTensor(TORTOISEReconCommandLine):
     def _format_arg(self, name, spec, value):
         if name == 'write_cs' and self.inputs.reg_mode == 'WLLS':
             return None
-        if name == 'voxelwise_bmat_file':
-            return '--use_voxelwise_bmat 1'
         return super()._format_arg(name, spec, value)
 
 
@@ -483,7 +518,7 @@ class _EstimateMAPMRIOutputSpec(TraitedSpec):
     uvec_file = File(exists=True)
 
 
-class EstimateMAPMRI(TORTOISEReconCommandLine):
+class EstimateMAPMRI(_TORTOISEEstimatorCommandLine):
     input_spec = _EstimateMAPMRIInputSpec
     output_spec = _EstimateMAPMRIOutputSpec
     _cmd = 'EstimateMAPMRI'
