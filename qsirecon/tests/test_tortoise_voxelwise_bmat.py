@@ -13,6 +13,13 @@ ESTIMATORS = {
     tortoise.EstimateTensor: {'dt_file': '_L1_DT', 'am_file': '_L1_AM'},
     tortoise.EstimateMAPMRI: {'coeffs_file': '_mapmri', 'uvec_file': '_uvec'},
 }
+AFFINE = np.diag([2, 2, 2, 1])
+N_DWI_VOLS = 4
+
+
+def _write_image(path, n_vols, spatial_shape=(3, 3, 3), affine=AFFINE):
+    data = np.zeros((*spatial_shape, n_vols), dtype=np.float32)
+    nb.Nifti1Image(data, affine).to_filename(path)
 
 
 @pytest.fixture
@@ -25,8 +32,9 @@ def estimator_inputs(tmp_path):
         'bmtxt_file': source / 'sub-01_dwi.bmtxt',
         'voxelwise_bmat_file': source / 'sub-01_dwi_vbmat.nii',
     }
-    for path in files.values():
-        path.touch()
+    _write_image(files['in_file'], N_DWI_VOLS)
+    files['bmtxt_file'].touch()
+    _write_image(files['voxelwise_bmat_file'], 6 * N_DWI_VOLS)
 
     return {name: str(path) for name, path in files.items()}
 
@@ -85,6 +93,65 @@ def test_voxelwise_bmat_rejected_when_tortoise_would_not_read_it(
 
     with pytest.raises(ValueError, match='TORTOISE reads voxelwise b-matrices'):
         interface(**estimator_inputs).run(cwd=str(tmp_path))
+
+
+@pytest.mark.parametrize('interface', ESTIMATORS)
+@pytest.mark.parametrize(
+    ('problem', 'message'),
+    [
+        ('spatial_shape', r'voxelwise b-matrix image .* has shape \(4, 3, 3, 24\)'),
+        ('volumes', r'voxelwise b-matrix image .*\(3, 3, 3, 24\) \(6 per DWI volume\)'),
+        ('affine', 'voxelwise b-matrix image .* must be on the same grid'),
+        ('graddev_volumes', r'gradient deviation tensor .*\(3, 3, 3, 9\) \(9 volumes\)'),
+    ],
+)
+def test_voxelwise_bmat_rejected_when_off_dwi_grid(
+    tmp_path, monkeypatch, estimator_inputs, interface, problem, message
+):
+    def fail_if_run(self, runtime):
+        raise AssertionError('TORTOISE should not run')
+
+    monkeypatch.setattr(tortoise.TORTOISEReconCommandLine, '_run_interface', fail_if_run)
+    bmat_file = estimator_inputs['voxelwise_bmat_file']
+    if problem == 'spatial_shape':
+        _write_image(bmat_file, 6 * N_DWI_VOLS, spatial_shape=(4, 3, 3))
+    elif problem == 'volumes':
+        # One b-matrix per DWI volume instead of six.
+        _write_image(bmat_file, N_DWI_VOLS)
+    elif problem == 'affine':
+        _write_image(bmat_file, 6 * N_DWI_VOLS, affine=np.diag([2.5, 2.5, 2.5, 1]))
+    else:
+        Path(bmat_file).unlink()
+        graddev_file = estimator_inputs['in_file'].removesuffix('.nii') + '_graddev.nii'
+        _write_image(graddev_file, 6 * N_DWI_VOLS)
+        estimator_inputs['voxelwise_bmat_file'] = graddev_file
+
+    with pytest.raises(ValueError, match=message):
+        interface(**estimator_inputs).run(cwd=str(tmp_path))
+
+
+@pytest.mark.parametrize('interface', ESTIMATORS)
+def test_graddev_accepted(tmp_path, monkeypatch, estimator_inputs, interface):
+    suffixes = ESTIMATORS[interface]
+    calls = []
+
+    def run_estimator(self, runtime):
+        calls.append(self.cmdline)
+        dwi = Path(self.inputs.in_file)
+        for suffix in suffixes.values():
+            Path(runtime.cwd, dwi.stem + suffix + '.nii').touch()
+
+        return runtime
+
+    monkeypatch.setattr(tortoise.TORTOISEReconCommandLine, '_run_interface', run_estimator)
+    Path(estimator_inputs['voxelwise_bmat_file']).unlink()
+    graddev_file = estimator_inputs['in_file'].removesuffix('.nii') + '_graddev.nii'
+    _write_image(graddev_file, 9)
+    estimator_inputs['voxelwise_bmat_file'] = graddev_file
+
+    interface(**estimator_inputs).run(cwd=str(tmp_path))
+    assert len(calls) == 1
+    assert ' --use_voxelwise_bmat 1' in calls[0]
 
 
 @pytest.mark.integration

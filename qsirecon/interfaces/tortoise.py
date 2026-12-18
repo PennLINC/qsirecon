@@ -72,6 +72,31 @@ def check_restore_noise_map(dwi_file, dwi_img, noise_map=None, noise_map_json=No
     return noise_img, denoiser
 
 
+def check_voxelwise_bmat(dwi_file, bmat_file, graddev=False):
+    """Check voxelwise b-matrices against the DWI grid without reading voxel data.
+
+    TORTOISE reads a gradient deviation tensor as 9 volumes and voxelwise
+    b-matrices as 6 volumes per DWI volume, on the grid of the DWI.
+    """
+    dwi_img = nb.load(dwi_file)
+    bmat_img = nb.load(bmat_file)
+    n_dwi_vols = dwi_img.shape[3] if len(dwi_img.shape) > 3 else 1
+    if graddev:
+        kind, n_vols, rule = 'gradient deviation tensor', 9, '9 volumes'
+    else:
+        kind, n_vols, rule = 'voxelwise b-matrix image', 6 * n_dwi_vols, '6 per DWI volume'
+
+    expected_shape = (*dwi_img.shape[:3], n_vols)
+    if bmat_img.shape != expected_shape:
+        raise ValueError(
+            f'The {kind} {bmat_file} has shape {bmat_img.shape}. TORTOISE needs shape '
+            f'{expected_shape} ({rule}) for {dwi_file}.'
+        )
+
+    if not np.allclose(bmat_img.affine, dwi_img.affine, rtol=0, atol=1e-4):
+        raise ValueError(f'The {kind} {bmat_file} must be on the same grid as {dwi_file}.')
+
+
 class TORTOISEInputSpec(CommandLineInputSpec):
     num_threads = traits.Int(desc='number of OMP threads')
 
@@ -252,10 +277,11 @@ class _TORTOISEEstimatorInputSpec(TORTOISEInputSpec):
         argstr='--use_voxelwise_bmat %d',
         copyfile=False,
         desc=(
-            'Voxelwise b-matrices for gradient nonlinearity correction, staged as '
-            '<input stem>_vbmat.nii (6 volumes per DWI volume) or as a gradient deviation '
-            'tensor named <input stem>_graddev.nii (9 volumes). TORTOISE reads it by file '
-            'name from beside the input DWI and prefers the graddev file when both exist.'
+            'Voxelwise b-matrices for gradient nonlinearity correction on the grid of the '
+            'input DWI, staged as <input stem>_vbmat.nii (6 volumes per DWI volume) or as a '
+            'gradient deviation tensor named <input stem>_graddev.nii (9 volumes). TORTOISE '
+            'reads it by file name from beside the input DWI and prefers the graddev file '
+            'when both exist.'
         ),
     )
 
@@ -280,6 +306,13 @@ class _TORTOISEEstimatorCommandLine(TORTOISEReconCommandLine):
                     f'absent, from {candidates[1]}. It would not read '
                     f'{self.inputs.voxelwise_bmat_file}: name the file to match the input DWI.'
                 )
+
+            check_voxelwise_bmat(
+                self.inputs.in_file,
+                read_by_tortoise,
+                graddev=read_by_tortoise == candidates[0],
+            )
+
         return super()._run_interface(runtime)
 
     def _format_arg(self, name, spec, value):
