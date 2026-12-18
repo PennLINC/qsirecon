@@ -12,8 +12,8 @@ nodes:
             algorithm: msmt_csd
             max_sh:
             - 8
-            - 8
-            - 8
+            - 0
+            - 0
         # TractSeg's own peaks come from msmt_csd FODs without mtnormalise
         mtnormalize: false
         response:

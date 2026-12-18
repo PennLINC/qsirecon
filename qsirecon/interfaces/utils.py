@@ -315,6 +315,7 @@ class _LoadResponseFunctionsInputSpec(BaseInterfaceInputSpec):
         ),
     )
     using_multitissue = traits.Bool(desc='Whether to use multitissue response functions or not.')
+    include_gm = traits.Bool(True, usedefault=True, desc='Load GM for multi-tissue fitting')
 
 
 class _LoadResponseFunctionsOutputSpec(TraitedSpec):
@@ -366,10 +367,10 @@ class LoadResponseFunctions(SimpleInterface):
     def _run_interface(self, runtime):
         self._results['wm_txt'] = check_response_file(self.inputs.wm_file, 'WM')
 
-        if self.inputs.gm_file and self.inputs.using_multitissue:
+        if self.inputs.using_multitissue and self.inputs.include_gm:
+            if not self.inputs.gm_file:
+                raise ValueError('gm_file is required when using multitissue response functions')
             self._results['gm_txt'] = check_response_file(self.inputs.gm_file, 'GM')
-        elif self.inputs.using_multitissue:
-            raise ValueError('gm_file is required when using multitissue response functions')
 
         if self.inputs.csf_file and self.inputs.using_multitissue:
             self._results['csf_txt'] = check_response_file(self.inputs.csf_file, 'CSF')

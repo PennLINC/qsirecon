@@ -1,6 +1,7 @@
 """Tests for qsirecon.workflows.recon.mrtrix."""
 
 import pytest
+from nipype.interfaces.base import isdefined
 
 from qsirecon import config
 from qsirecon.data import load as load_data
@@ -16,6 +17,116 @@ def mrtrix_config(tmp_path, monkeypatch):
     """Set the config values the MRtrix CSD workflow builder reads."""
     monkeypatch.setattr(config.nipype, 'omp_nthreads', 1)
     monkeypatch.setattr(config.execution, 'output_dir', tmp_path)
+
+
+@pytest.mark.parametrize(('normalize', 'orders'), [(True, [8, 4, 0]), (False, [8, 0])])
+def test_two_tissue_msmt(mrtrix_config, tmp_path, normalize, orders):
+    """Dhollander estimates three responses, but only WM and CSF reach the fit."""
+    params = {
+        'response': {'algorithm': 'dhollander', 'fa': 0.1},
+        'fod': {'algorithm': 'msmt_csd', 'include_gm': False, 'max_sh': orders},
+        'mtnormalize': normalize,
+    }
+    wf = init_mrtrix_csd_recon_wf({}, qsirecon_suffix='MRtrix3', params=params)
+    dwi = tmp_path / 'dwi.mif'
+    dwi.touch()
+    response = wf.get_node('estimate_response')
+    response.inputs.in_file = str(dwi)
+    assert '-fa 0.1' in response.interface.cmdline
+    assert 'dwi_wm.txt dwi_gm.txt dwi_csf.txt' in response.interface.cmdline
+    assert wf.get_node('ds_gm_txt') is not None
+
+    fit = wf.get_node('estimate_fod')
+    buffer = wf.get_node('response_buffer')
+    assert wf._graph[buffer][fit]['connect'] == [('wm_txt', 'wm_txt'), ('csf_txt', 'csf_txt')]
+    fit.inputs.in_file = str(dwi)
+    for tissue in ('wm', 'csf'):
+        path = tmp_path / f'{tissue}.txt'
+        path.write_text('1\n0.5\n0.1\n')
+        setattr(fit.inputs, f'{tissue}_txt', str(path))
+        assert wf.get_node(f'ds_{tissue}_odf') is not None
+
+    cmd = fit.interface.cmdline
+    assert '-lmax 8,0' in cmd
+    assert cmd.endswith(f'{fit.inputs.wm_txt} dwi_wm.mif {fit.inputs.csf_txt} dwi_csf.mif')
+    outputs = fit.interface._list_outputs()
+    assert not isdefined(outputs['gm_odf'])
+    assert not isdefined(outputs['gm_odf_metadata'])
+    for tissue, degree in [('wm', 8), ('csf', 0)]:
+        encoding = outputs[f'{tissue}_odf_metadata']['OrientationEncoding']
+        assert encoding['SphericalHarmonicDegree'] == degree
+    assert wf.get_node('ds_gm_odf') is None
+
+    source = fit
+    if normalize:
+        source = wf.get_node('intensity_norm')
+        assert wf._graph[fit][source]['connect'] == [('wm_odf', 'wm_odf'), ('csf_odf', 'csf_odf')]
+        source.inputs.wm_odf = 'wm.mif'
+        source.inputs.csf_odf = 'csf.mif'
+        source.inputs.mask_file = str(dwi)
+        assert 'wm.mif wm_mtnorm.mif csf.mif csf_mtnorm.mif' in source.interface.cmdline
+
+    connections = wf._graph[source][wf.get_node('outputnode')]['connect']
+    fields = {dest: src for src, dest in connections}
+    assert fields['fod_sh_mif'] == fields['wm_odf'] == ('wm_normed_odf' if normalize else 'wm_odf')
+    assert 'csf_odf' in fields
+    assert 'gm_odf' not in fields
+
+
+def test_msmt_defaults(mrtrix_config, tmp_path):
+    """Unmodified multi-shell specs still use the default FA threshold and fit GM."""
+    spec = load_yaml(load_data('pipelines/mrtrix_multishell_msmt_noACT.yaml'))
+    wf = init_mrtrix_csd_recon_wf(
+        {}, qsirecon_suffix='MRtrix3', params=spec['nodes'][0]['parameters']
+    )
+    dwi = tmp_path / 'dwi.mif'
+    dwi.touch()
+    response = wf.get_node('estimate_response')
+    response.inputs.in_file = str(dwi)
+    assert '-fa' not in response.interface.cmdline
+    assert wf.get_node('ds_gm_odf') is not None
+    fit = wf.get_node('estimate_fod')
+    assert ('gm_txt', 'gm_txt') in wf._graph[wf.get_node('response_buffer')][fit]['connect']
+    assert ('gm_odf', 'gm_odf') in wf._graph[fit][wf.get_node('intensity_norm')]['connect']
+    fit.inputs.in_file = str(dwi)
+    for tissue in ('wm', 'gm', 'csf'):
+        path = tmp_path / f'{tissue}.txt'
+        path.write_text('1\n0.5\n0.1\n')
+        setattr(fit.inputs, f'{tissue}_txt', str(path))
+    assert '-lmax 8,0,0' in fit.interface.cmdline
+    outputs = fit.interface._list_outputs()
+    for tissue, degree in [('wm', 8), ('gm', 0), ('csf', 0)]:
+        encoding = outputs[f'{tissue}_odf_metadata']['OrientationEncoding']
+        assert encoding['SphericalHarmonicDegree'] == degree
+
+
+def test_precomputed_two_tissue_msmt(mrtrix_config, tmp_path):
+    """Precomputed two-tissue MSMT-CSD does not require a GM file."""
+    response = {'algorithm': 'precomputed'}
+    for tissue in ('wm', 'csf'):
+        path = tmp_path / f'{tissue}.txt'
+        path.touch()
+        response[f'{tissue}_txt'] = str(path)
+    params = {'response': response, 'fod': {'algorithm': 'msmt_csd', 'include_gm': False}}
+    wf = init_mrtrix_csd_recon_wf({}, qsirecon_suffix='MRtrix3', params=params)
+    assert wf.get_node('ds_gm_txt') is None
+    outputs = wf.get_node('load_response_functions').interface.run(cwd=str(tmp_path)).outputs
+    assert not isdefined(outputs.gm_txt)
+    assert outputs.csf_txt == response['csf_txt']
+    del response['csf_txt']
+    with pytest.raises(ValueError, match='require "csf_txt"'):
+        init_mrtrix_csd_recon_wf({}, params=params)
+
+
+@pytest.mark.parametrize('algorithm', ['ss3t', 'csd'])
+def test_disable_gm_requires_msmt(mrtrix_config, algorithm):
+    with pytest.raises(ValueError, match='requires the msmt_csd algorithm'):
+        init_mrtrix_csd_recon_wf({}, params={'fod': {'algorithm': algorithm, 'include_gm': False}})
+
+
+def test_fa_requires_dhollander(mrtrix_config):
+    with pytest.raises(ValueError, match='fa is only supported for dhollander'):
+        init_mrtrix_csd_recon_wf({}, params={'response': {'algorithm': 'precomputed', 'fa': 0.1}})
 
 
 def _build_precomputed_wf(fod_algorithm, response):

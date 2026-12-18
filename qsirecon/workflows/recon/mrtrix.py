@@ -85,10 +85,11 @@ def init_mrtrix_csd_recon_wf(inputs_dict, name='mrtrix_recon', qsirecon_suffix='
 
         response: dict
             parameters for estimating the response function. A minimal example would be
-            ``{"algorighm": "dhollander"}``
+            ``{"algorithm": "dhollander"}``. Set ``fa`` to override the FA threshold.
         fod: dict
             parameters for dwi2fod. A minimal example would be
-            ``{"algorithm": "msmt_csd", "max_sh": [6, 8, 8]}``.
+            ``{"algorithm": "msmt_csd", "max_sh": [8, 0, 0]}``.
+            Set ``include_gm`` to false for WM and CSF only in MSMT-CSD.
         mtnormalize: bool
             Should the FODs be mtnormalized?
 
@@ -120,7 +121,7 @@ def init_mrtrix_csd_recon_wf(inputs_dict, name='mrtrix_recon', qsirecon_suffix='
     omp_nthreads = config.nipype.omp_nthreads
 
     # Response estimation
-    response = params.get('response', {})
+    response = params.get('response', {}).copy()
     response_algorithm = response.get('algorithm', 'dhollander')
 
     if response_algorithm == 'fast':
@@ -131,15 +132,32 @@ def init_mrtrix_csd_recon_wf(inputs_dict, name='mrtrix_recon', qsirecon_suffix='
 
     # The FOD algorithm determines whether GM and CSF responses are needed.
     # Response estimation-only workflows (no "fod" section) keep all three tissues.
-    fod = params.get('fod', {})
+    fod = params.get('fod', {}).copy()
     fod_algorithm = fod.get('algorithm', 'msmt_csd')
     using_multitissue = (not fod) or fod_algorithm in ('ss3t', 'msmt_csd')
 
-    # Precomputed single-tissue CSD only has a WM response.
-    wm_only = response_algorithm == 'precomputed' and not using_multitissue
+    if 'fa' in response and response_algorithm != 'dhollander':
+        raise ValueError('response.fa is only supported for dhollander response estimation.')
 
+    include_gm = fod.get('include_gm', True)
+    if not include_gm:
+        if fod_algorithm != 'msmt_csd':
+            raise ValueError('fod.include_gm: false requires the msmt_csd algorithm.')
+        # Built-in specs list one lmax per output in WM, GM, CSF order.
+        if 'max_sh' in fod:
+            orders = fod['max_sh']
+            if not isinstance(orders, (list, tuple)) or len(orders) not in (2, 3):
+                raise ValueError('Two-tissue MSMT-CSD expects max_sh for WM and CSF.')
+            fod['max_sh'] = [orders[0], orders[-1]]
+
+    tissues = ('wm', 'gm', 'csf') if include_gm else ('wm', 'csf')
+    if not using_multitissue:
+        tissues = ('wm',)
+
+    # Dhollander estimates all three responses even when the fit omits GM.
+    response_tissues = tissues if response_algorithm == 'precomputed' else ('wm', 'gm', 'csf')
     tissue_str = 'Multi-tissue '
-    if response_algorithm == 'csd' or wm_only:
+    if response_algorithm == 'csd' or len(response_tissues) == 1:
         tissue_str = 'Single-tissue '
 
     LOGGER.info('Response configuration: %s', response)
@@ -175,7 +193,7 @@ def init_mrtrix_csd_recon_wf(inputs_dict, name='mrtrix_recon', qsirecon_suffix='
 
         # Fail at build time, rather than mid-run, if the spec is missing files
         # or uses relative paths.
-        required_keys = ('wm_txt', 'gm_txt', 'csf_txt') if using_multitissue else ('wm_txt',)
+        required_keys = [f'{tissue}_txt' for tissue in tissues]
         for key in required_keys:
             if not response.get(key):
                 raise ValueError(
@@ -192,16 +210,16 @@ def init_mrtrix_csd_recon_wf(inputs_dict, name='mrtrix_recon', qsirecon_suffix='
         load_response_functions = pe.Node(
             LoadResponseFunctions(
                 wm_file=response['wm_txt'],
-                gm_file=response.get('gm_txt', None) if using_multitissue else None,
+                gm_file=response.get('gm_txt') if 'gm' in tissues else None,
+                include_gm=include_gm,
                 csf_file=response.get('csf_txt', None) if using_multitissue else None,
                 using_multitissue=using_multitissue,
             ),
             name='load_response_functions',
         )
-        response_fields = ['wm_txt', 'gm_txt', 'csf_txt'] if using_multitissue else ['wm_txt']
         workflow.connect([
             (load_response_functions, response_buffer, [
-                (field, field) for field in response_fields
+                (field, field) for field in required_keys
             ]),
         ])  # fmt:skip
     else:
@@ -213,6 +231,11 @@ def init_mrtrix_csd_recon_wf(inputs_dict, name='mrtrix_recon', qsirecon_suffix='
             f'{tissue_str} fiber response functions were estimated using '
             f'the {response_algorithm} algorithm. '
         )
+
+        if 'fa' in response:
+            workflow.__desc__ += (
+                f'The initial white matter separation used an FA threshold of {response["fa"]}. '
+            )
 
         method_5tt = response.pop('method_5tt', 'dhollander')
         # Use dwi2response from 3Tissue for updated dhollander
@@ -255,8 +278,7 @@ def init_mrtrix_csd_recon_wf(inputs_dict, name='mrtrix_recon', qsirecon_suffix='
         )
         workflow.connect([(outputnode, ds_wm_txt, [('wm_txt', 'in_file')])])
 
-    # Unused for FOD estimation if using_multitissue is False
-    if qsirecon_suffix and not wm_only:
+    if qsirecon_suffix and 'gm' in response_tissues:
         ds_gm_txt = pe.Node(
             DerivativesDataSink(
                 dismiss_entities=('desc',),
@@ -273,6 +295,7 @@ def init_mrtrix_csd_recon_wf(inputs_dict, name='mrtrix_recon', qsirecon_suffix='
         )
         workflow.connect([(outputnode, ds_gm_txt, [('gm_txt', 'in_file')])])
 
+    if qsirecon_suffix and 'csf' in response_tissues:
         ds_csf_txt = pe.Node(
             DerivativesDataSink(
                 dismiss_entities=('desc',),
@@ -305,6 +328,9 @@ def init_mrtrix_csd_recon_wf(inputs_dict, name='mrtrix_recon', qsirecon_suffix='
 spherical deconvolution (CSD, @originalcsd, @tournier2008csd){seg_str}.
 """
 
+    if not include_gm:
+        workflow.__desc__ += ' MSMT-CSD modeled only white matter and cerebrospinal fluid.'
+
     if fod_algorithm in ('msmt_csd', 'csd'):
         estimate_fod = pe.Node(EstimateFOD(**fod), name='estimate_fod', n_procs=omp_nthreads)
         workflow.__desc__ += ' Reconstruction was done using MRtrix3 (@mrtrix3).'
@@ -316,25 +342,15 @@ MRtrix3Tissue (https://3Tissue.github.io), a fork of MRtrix3 (@mrtrix3)."""
     workflow.connect([
         (inputnode, estimate_fod, [('dwi_mask', 'mask_file')]),
         (create_mif, estimate_fod, [('mif_file', 'in_file')]),
-        (response_buffer, estimate_fod, [('wm_txt', 'wm_txt')]),
+        (response_buffer, estimate_fod, [
+            (f'{tissue}_txt', f'{tissue}_txt') for tissue in tissues
+        ]),
     ])  # fmt:skip
-    if using_multitissue:
-        workflow.connect([
-            (response_buffer, estimate_fod, [
-                ('gm_txt', 'gm_txt'),
-                ('csf_txt', 'csf_txt'),
-            ]),
-        ])  # fmt:skip
 
+    odf_fields = [(f'{tissue}_odf', f'{tissue}_odf') for tissue in tissues]
     if not run_mtnormalize:
         workflow.connect([
-            # (estimate_fod, plot_peaks, [("wm_odf", "mif_file")]),
-            (estimate_fod, outputnode, [
-                ('wm_odf', 'fod_sh_mif'),
-                ('wm_odf', 'wm_odf'),
-                ('gm_odf', 'gm_odf'),
-                ('csf_odf', 'csf_odf'),
-            ]),
+            (estimate_fod, outputnode, [('wm_odf', 'fod_sh_mif'), *odf_fields]),
         ])  # fmt:skip
     else:
         intensity_norm = pe.Node(
@@ -348,16 +364,10 @@ MRtrix3Tissue (https://3Tissue.github.io), a fork of MRtrix3 (@mrtrix3)."""
         )
         workflow.connect([
             (inputnode, intensity_norm, [('dwi_mask', 'mask_file')]),
-            (estimate_fod, intensity_norm, [
-                ('wm_odf', 'wm_odf'),
-                ('gm_odf', 'gm_odf'),
-                ('csf_odf', 'csf_odf'),
-            ]),
+            (estimate_fod, intensity_norm, odf_fields),
             (intensity_norm, outputnode, [
                 ('wm_normed_odf', 'fod_sh_mif'),
-                ('wm_normed_odf', 'wm_odf'),
-                ('gm_normed_odf', 'gm_odf'),
-                ('csf_normed_odf', 'csf_odf'),
+                *((f'{tissue}_normed_odf', f'{tissue}_odf') for tissue in tissues),
             ]),
         ])  # fmt:skip
         workflow.__desc__ += ' FODs were intensity-normalized using mtnormalize (@mtnormalize).'
@@ -426,8 +436,7 @@ MRtrix3Tissue (https://3Tissue.github.io), a fork of MRtrix3 (@mrtrix3)."""
             (estimate_fod, ds_wm_odf, [('wm_odf_metadata', 'meta_dict')]),
         ])  # fmt:skip
 
-        # If multitissue write out FODs for csf, gm
-        if using_multitissue:
+        if 'gm' in tissues:
             ds_gm_odf = pe.Node(
                 DerivativesDataSink(
                     dismiss_entities=('desc',),
@@ -446,6 +455,7 @@ MRtrix3Tissue (https://3Tissue.github.io), a fork of MRtrix3 (@mrtrix3)."""
                 (estimate_fod, ds_gm_odf, [('gm_odf_metadata', 'meta_dict')]),
             ])  # fmt:skip
 
+        if 'csf' in tissues:
             ds_csf_odf = pe.Node(
                 DerivativesDataSink(
                     dismiss_entities=('desc',),
