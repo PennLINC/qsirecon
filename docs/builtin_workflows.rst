@@ -32,6 +32,13 @@ The main differences are in
    * the CSD algorithm used in dwi2fod (msmt_csd or ss3t_csd)
    * whether a T1w-based tissue segmentation is used during tractography
 
+.. note::
+    The built-in three-tissue MSMT-CSD fits require b=0 and at least two
+    diffusion-weighted shells. For b=0 plus one shell, use a custom MSMT-CSD
+    spec with ``fod.include_gm`` set to ``false`` to fit white matter and CSF.
+    See :ref:`two_tissue_msmt` for a worked example and the infant-specific
+    response threshold used by :footcite:t:`grotheer2022` in multi-shell data.
+
 In the ``*_noACT`` versions of the pipelines, no T1w-based segmentation is used during
 tractography. Otherwise, cropping is performed at the GM/WM interface, along with backtracking.
 

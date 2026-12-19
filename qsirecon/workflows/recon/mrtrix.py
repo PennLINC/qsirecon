@@ -51,8 +51,8 @@ CITATIONS = {
 def init_mrtrix_csd_recon_wf(inputs_dict, name='mrtrix_recon', qsirecon_suffix='', params={}):
     """Estimate response functions and optionally compute FOD images for WM, GM and CSF.
 
-    This workflow uses mrtrix tools to run csd on multishell data. At the end,
-    mtnormalise is run.
+    Two-tissue MSMT-CSD supports b=0 plus one or more diffusion-weighted shells.
+    Three-tissue MSMT-CSD requires b=0 plus at least two diffusion-weighted shells.
 
     Inputs
 
@@ -89,7 +89,8 @@ def init_mrtrix_csd_recon_wf(inputs_dict, name='mrtrix_recon', qsirecon_suffix='
         fod: dict
             parameters for dwi2fod. A minimal example would be
             ``{"algorithm": "msmt_csd", "max_sh": [8, 0, 0]}``.
-            Set ``include_gm`` to false for WM and CSF only in MSMT-CSD.
+            Set ``include_gm`` to false for WM and CSF only in MSMT-CSD,
+            including single-shell data.
         mtnormalize: bool
             Should the FODs be mtnormalized?
 
@@ -330,6 +331,13 @@ spherical deconvolution (CSD, @originalcsd, @tournier2008csd){seg_str}.
 
     if not include_gm:
         workflow.__desc__ += ' MSMT-CSD modeled only white matter and cerebrospinal fluid.'
+        if response.get('fa') == 0.1:
+            workflow.__desc__ += (
+                ' The lower FA threshold and two-tissue fit were adapted from a multi-shell'
+                ' infant study [@grotheer2022]. These settings accommodate the lower anisotropy'
+                ' and reduced contrast between white and gray matter that can occur in'
+                ' populations with limited myelination, such as young infants.'
+            )
 
     if fod_algorithm in ('msmt_csd', 'csd'):
         estimate_fod = pe.Node(EstimateFOD(**fod), name='estimate_fod', n_procs=omp_nthreads)

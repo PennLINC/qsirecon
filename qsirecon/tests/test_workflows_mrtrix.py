@@ -19,15 +19,19 @@ def mrtrix_config(tmp_path, monkeypatch):
     monkeypatch.setattr(config.execution, 'output_dir', tmp_path)
 
 
+@pytest.mark.parametrize('shell_scheme', ['singleshell', 'multishell'])
 @pytest.mark.parametrize(('normalize', 'orders'), [(True, [8, 4, 0]), (False, [8, 0])])
-def test_two_tissue_msmt(mrtrix_config, tmp_path, normalize, orders):
+def test_two_tissue_msmt(mrtrix_config, tmp_path, normalize, orders, shell_scheme):
     """Dhollander estimates three responses, but only WM and CSF reach the fit."""
     params = {
         'response': {'algorithm': 'dhollander', 'fa': 0.1},
         'fod': {'algorithm': 'msmt_csd', 'include_gm': False, 'max_sh': orders},
         'mtnormalize': normalize,
     }
-    wf = init_mrtrix_csd_recon_wf({}, qsirecon_suffix='MRtrix3', params=params)
+    wf = init_mrtrix_csd_recon_wf(
+        {'shell_scheme': shell_scheme}, qsirecon_suffix='MRtrix3', params=params
+    )
+    assert '@grotheer2022' in wf.visit_desc()
     dwi = tmp_path / 'dwi.mif'
     dwi.touch()
     response = wf.get_node('estimate_response')
@@ -47,6 +51,9 @@ def test_two_tissue_msmt(mrtrix_config, tmp_path, normalize, orders):
         assert wf.get_node(f'ds_{tissue}_odf') is not None
 
     cmd = fit.interface.cmdline
+    assert cmd.startswith('dwi2fod ')
+    assert ' msmt_csd ' in cmd
+    assert wf.get_node('ds_wm_odf').inputs.model == 'msmtcsd'
     assert '-lmax 8,0' in cmd
     assert cmd.endswith(f'{fit.inputs.wm_txt} dwi_wm.mif {fit.inputs.csf_txt} dwi_csf.mif')
     outputs = fit.interface._list_outputs()
@@ -71,6 +78,16 @@ def test_two_tissue_msmt(mrtrix_config, tmp_path, normalize, orders):
     assert fields['fod_sh_mif'] == fields['wm_odf'] == ('wm_normed_odf' if normalize else 'wm_odf')
     assert 'csf_odf' in fields
     assert 'gm_odf' not in fields
+
+
+@pytest.mark.parametrize(('fa', 'include_gm'), [(0.1, True), (0.15, False), (None, False)])
+def test_msmt_infant_citation_requires_both_settings(mrtrix_config, fa, include_gm):
+    params = {
+        'response': {} if fa is None else {'fa': fa},
+        'fod': {'algorithm': 'msmt_csd', 'include_gm': include_gm},
+    }
+    wf = init_mrtrix_csd_recon_wf({}, params=params)
+    assert '@grotheer2022' not in wf.visit_desc()
 
 
 def test_msmt_defaults(mrtrix_config, tmp_path):
