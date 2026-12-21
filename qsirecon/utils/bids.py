@@ -38,8 +38,32 @@ from nipype.pipeline import engine as pe
 from packaging.version import Version
 
 from .. import config
+from .spaces import dedupe_specs, resolve_auto_cohort
+from .transforms import (
+    ANAT_SPACE,
+    NoTransformChainError,
+    Xfm,
+    chain_files,
+    fetch_templateflow_xfm,
+    find_transform_chain,
+    templateflow_edges,
+)
 
 LOGGER = config.loggers.utils
+
+#: Names the input dataset may give the anatomical space in from-/to- labels
+ANAT_ALIASES = ('ACPC', 'T1w', 'T2w')
+#: The template that the ROIs for the ODF reports are drawn in
+#: (data/tpl-MNI152NLin2009cAsym_atlas-crossingfibers_res-01_dseg.nii.gz)
+ODF_ROI_SPACE = 'MNI152NLin2009cAsym'
+#: The ``io_spec.yaml`` queries for the transforms between the anatomical space and a
+#: template, with the entity that names the template in each.
+#: Their results become edges of a transform graph instead of workflow inputs.
+TEMPLATE_XFM_QUERIES = {'acpc_to_template_xfm': 'to', 'template_to_acpc_xfm': 'from'}
+#: Whether a chain of transforms to an output space needs a file in each direction for
+#: every step. Scalar maps are only ever resampled from the anatomical space into a
+#: template, so one direction is enough.
+OUTPUT_SPACE_CHAINS_BIDIRECTIONAL = False
 
 
 class BIDSError(ValueError):
@@ -147,63 +171,215 @@ def collect_participants(bids_dir, participant_label=None, strict=False, bids_va
     return found_label
 
 
+# Order of preference when a preprocessed dataset contains more than one anatomical
+# modality. QSIPrep derives the brain mask, tissue segmentations, and template transforms
+# from its primary anatomical image (the T1w unless ``--anat-modality T2w`` was used) and
+# only coregisters the other modality to it, so the T1w is the safer spatial reference.
+ANAT_MODALITY_PREFERENCE = ('T1w', 'T2w')
+#: The ``space`` entity of QSIPrep's AC-PC-aligned anatomical derivatives.
+ACPC_SPACE = 'ACPC'
+
+
+def _select_preferred_anat(files):
+    """Keep only the files of the most-preferred anatomical modality that is present.
+
+    Parameters
+    ----------
+    files : :obj:`list` of :obj:`bids.layout.BIDSFile`
+        Candidate anatomical images, possibly mixing T1w and T2w suffixes.
+
+    Returns
+    -------
+    :obj:`list` of :obj:`bids.layout.BIDSFile`
+        The subset of ``files`` whose suffix is the first entry of
+        :data:`ANAT_MODALITY_PREFERENCE` found among them.
+        If no file has a preferred suffix, ``files`` is returned unchanged.
+    """
+    for modality in ANAT_MODALITY_PREFERENCE:
+        matching = [f for f in files if f.entities.get('suffix') == modality]
+        if matching:
+            return matching
+    return files
+
+
+def _prefer_acpc_space(files):
+    """Keep only the AC-PC-space files when some candidates have no ``space`` entity.
+
+    QSIPrep writes its anatomical derivatives in AC-PC space (``space-ACPC``).
+    When ``anat`` or ``dwiref`` is among its ``--output-spaces``, it also writes the
+    preprocessed anatomical image, brain mask and ``dseg`` in the anatomical frame before
+    AC-PC alignment, with no ``space`` entity, as fMRIPrep names its native-space outputs.
+    Those images are not aligned with the ``space-ACPC`` DWI.
+    Older QSIPrep derivatives gave the AC-PC images no ``space`` entity, so files
+    without one are kept when no ``space-ACPC`` file is present.
+
+    Parameters
+    ----------
+    files : :obj:`list` of :obj:`bids.layout.BIDSFile`
+        Candidate files, possibly mixing ``space-ACPC`` files and files with no ``space``.
+
+    Returns
+    -------
+    :obj:`list` of :obj:`bids.layout.BIDSFile`
+        The ``space-ACPC`` files in ``files``, or ``files`` unchanged if there are none.
+    """
+    acpc_files = [f for f in files if f.entities.get('space') == ACPC_SPACE]
+    return acpc_files or files
+
+
+def _describe_query(name, query, files, subject_id, session_id):
+    """Format a BIDS query and its results for a log message or error.
+
+    Parameters
+    ----------
+    name : :obj:`str`
+        Key of the query in ``io_spec.yaml`` (e.g., ``'acpc_preproc'``).
+    query : :obj:`dict`
+        Entity filters that were passed to :meth:`bids.layout.BIDSLayout.get`.
+    files : :obj:`list` of :obj:`str`
+        Paths that the query matched. May be empty.
+    subject_id : :obj:`str`
+        Subject label used in the query.
+    session_id
+        Session filter used in the query (see :func:`collect_anatomical_data`).
+
+    Returns
+    -------
+    :obj:`str`
+        A multi-line description of the query and the matched files.
+    """
+    full_query = {'subject': subject_id, 'session': session_id, **query}
+    if files:
+        files_str = '\n\t'.join(files)
+    else:
+        files_str = '(none)'
+
+    return f'Query "{name}": {full_query}\nFiles found:\n\t{files_str}'
+
+
 def collect_anatomical_data(
     *,
     layout,
     subject_id,
     session_id,
-    needs_t1w_transform,
-    infant_mode=False,
+    needs_anat_transform,
+    output_spaces=None,
     bids_filters=None,
 ):
-    """Gather any high-res anatomical data (images, transforms, segmentations) to use
-    in recon workflows.
+    """Collect the preprocessed anatomical files that reconstruction workflows can use.
 
-    This function searches through input data to see what anatomical data is available.
-    The anatomical data may be in a freesurfer directory.
+    Each entry of the ``anat`` section of ``io_spec.yaml`` is a BIDS query for one kind
+    of anatomical derivative written by QSIPrep (or an ingressed pipeline): the
+    AC-PC-aligned anatomical image, its brain mask, tissue segmentations, and the
+    transforms between AC-PC and template space.
+    Every query is run for the requested subject and session.
+    The image queries must match at most one file.
+    The two transform queries (:data:`TEMPLATE_XFM_QUERIES`) match one file per template
+    the data were normalized to, and are indexed as a graph of transforms rather than
+    returned as files.
+
+    The image queries accept files in AC-PC space or with no ``space`` entity, as older
+    QSIPrep derivatives named them.
+    When both match, as when QSIPrep also wrote its anatomicals in the unaligned
+    anatomical frame for an ``anat`` or ``dwiref`` output space, the ``space-ACPC`` files
+    are kept (see :func:`_prefer_acpc_space`).
+
+    The ``acpc_preproc`` query accepts either a T1w or a T2w image.
+    When QSIPrep was run with a T1w and a T2w it writes both to the ``anat`` folder,
+    so a query may match one of each.
+    In that case the modality listed first in :data:`ANAT_MODALITY_PREFERENCE` is kept.
+    Use ``bids_filters`` (keyed by query name) to override this, for example
+    ``{'acpc_preproc': {'suffix': 'T2w'}}``.
 
     Parameters
     ----------
     layout : :obj:`bids.layout.BIDSLayout`
-        BIDSLayout object
+        Layout of the preprocessed input dataset.
     subject_id : :obj:`str`
-        Single subject label
-    needs_t1w_transform : :obj:`bool`
-        Whether a T1w transform is needed
+        Subject label, without the ``sub-`` prefix.
+    session_id : None or :obj:`bids.layout.Query` or :obj:`list`
+        Session filter passed to :meth:`bids.layout.BIDSLayout.get`.
+        ``None`` means no anatomical image was paired with the DWI, so nothing is
+        collected and every status flag is ``False``.
+        ``Query.NONE`` selects subject-level files (no ``ses-`` entity).
+        A list such as ``['01', Query.NONE]`` selects files from session ``01`` or
+        from the subject level.
+    needs_anat_transform : :obj:`bool`
+        Whether the reconstruction workflow requires transforms between AC-PC and
+        template space (for example because atlases were requested).
+        If ``True`` and no transforms are found, a :class:`ValueError` is raised.
+    output_spaces : :obj:`list` of :obj:`~qsirecon.utils.spaces.SpaceSpec`, optional
+        The template spaces to find transforms for.
+        Defaults to the spaces requested with ``--output-spaces``.
     bids_filters : :obj:`dict`, optional
-        BIDS query filters
-    infant_mode : :obj:`bool`, optional
-        Whether the subject is an infant
+        Overrides for the ``io_spec.yaml`` queries, keyed by query name.
+        Each value is a dictionary of entity filters that is merged into that query.
+        A filter on a transform query limits which of the dataset's transforms are used.
 
     Returns
     -------
     anat_data : :obj:`dict`
-        Dictionary of anatomical data
+        One entry per image query name, holding the matched path or ``None``.
+        Keys are ``acpc_preproc``, ``acpc_brain_mask``, ``acpc_seg``, ``acpc_aseg``,
+        ``acpc_aparc``, ``acpc_csf_probseg``, ``acpc_gm_probseg``, ``acpc_wm_probseg``,
+        and ``orig_to_acpc_xfm``.
     status : :obj:`dict`
-        Dictionary of status flags
+        Flags describing what was found:
 
-    Notes
-    -----
-    We'll probably want to allow/collect multiple output space
-    transforms in the future.
+        - ``has_qsiprep_anat``: both ``acpc_preproc`` and ``acpc_brain_mask`` were found.
+        - ``has_qsiprep_anat_transforms``: the input dataset has anatomical-to-template
+          transforms, and every requested output space is reached with them.
+        - ``output_space_xfms``: one entry per requested output space and resolution,
+          as returned by :func:`resolve_output_space_transforms`.
+          Empty when the dataset has no anatomical-to-template transforms.
+        - ``has_qsiprep_probsegs``: the CSF, GM, and WM probability maps were all found.
+          They are optional, because recent versions of QSIPrep do not write them.
+        - ``odf_rois_to_acpc_xfm``: the list of transforms, in the order ANTs takes
+          them, that bring the ODF report ROIs from the template they are drawn in to
+          the anatomical space, or ``None`` when they could not be found, in which case
+          the ODF figures are not made.
+        - ``template_xfm_edges``: the template transforms in the input dataset, as
+          :class:`~qsirecon.utils.transforms.Xfm` edges, for choosing atlases with.
+          It is not a workflow setting, so remove it before passing the status on.
+
+    Raises
+    ------
+    ValueError
+        If an image query matches more than one file of the same modality,
+        if a requested output space cannot be reached from the transforms in the
+        input dataset, or if ``needs_anat_transform`` is ``True`` and the transforms
+        are missing.
+        The message includes the query and the files it matched.
     """
     import yaml
 
     from qsirecon.data import load as load_data
 
     anat_data = {}
-    status = {'template_output_space': None}
+    status = {
+        'output_space_xfms': [],
+        'odf_rois_to_acpc_xfm': None,
+        'template_xfm_edges': [],
+    }
 
     if session_id is None:
         LOGGER.warning('Assuming no anatomical data.')
-        return anat_data, {'has_qsiprep_t1w': False, 'has_qsiprep_t1w_transforms': False}
+        status['has_qsiprep_anat'] = False
+        status['has_qsiprep_anat_transforms'] = False
+        status['has_qsiprep_probsegs'] = False
+        return anat_data, status
 
     _spec = yaml.safe_load(load_data.readable('io_spec.yaml').read_text())
     queries = _spec['queries']['anat']
 
-    if infant_mode:
-        queries['acpc_to_template_xfm']['to'] = 'MNIInfant'
-        queries['template_to_acpc_xfm']['from'] = 'MNIInfant'
+    if output_spaces is None:
+        output_spaces = config.workflow.output_space_specs()
+
+    # Every template the data were normalized to is collected, because several output
+    # spaces may be requested and a cohort is part of the from-/to- label (MNIInfant+2)
+    # and may not be known in advance.
+    for name, entity in TEMPLATE_XFM_QUERIES.items():
+        queries[name].pop(entity, None)
 
     # Apply filters. These may override anything.
     bids_filters = bids_filters or {}
@@ -211,19 +387,67 @@ def collect_anatomical_data(
         if acq in bids_filters:
             queries[acq].update(bids_filters[acq])
 
+    descriptions = {}
+    # Every template transform in the input dataset, as edges of a transform graph
+    dataset_edges = []
     for name, query in queries.items():
-        files = layout.get(
-            return_type='file',
+        found = layout.get(
             subject=subject_id,
             session=session_id,
             **query,
         )
+        # Describe the raw result so that errors and warnings list everything that matched,
+        # including candidates dropped by the modality preference below.
+        descriptions[name] = _describe_query(
+            name,
+            query,
+            [f.path for f in found],
+            subject_id,
+            session_id,
+        )
+
+        acpc_found = _prefer_acpc_space(found)
+        if len(acpc_found) < len(found):
+            ignored = [f.path for f in found if f not in acpc_found]
+            LOGGER.info(
+                f'Both AC-PC-space and unaligned files matched the "{name}" query. '
+                'Using the space-ACPC file(s) and ignoring:\n\t' + '\n\t'.join(ignored)
+            )
+            found = acpc_found
+
+        if name == 'acpc_preproc' and len(found) > 1:
+            preferred = _select_preferred_anat(found)
+            ignored = [f.path for f in found if f not in preferred]
+            if ignored:
+                modality = preferred[0].entities.get('suffix')
+                LOGGER.info(
+                    f'More than one anatomical modality matched the "{name}" query. '
+                    f'Using the {modality} image(s) and ignoring:\n\t' + '\n\t'.join(ignored)
+                )
+            found = preferred
+
+        files = [f.path for f in found]
+        entity = TEMPLATE_XFM_QUERIES.get(name)
+        if entity:
+            for f in files:
+                template = get_entity(f, entity) or ''
+                if not template or template in ANAT_ALIASES:
+                    continue
+
+                if entity == 'to':
+                    dataset_edges.append(Xfm(path=f, frm=ANAT_SPACE, to=template))
+                else:
+                    dataset_edges.append(Xfm(path=f, frm=template, to=ANAT_SPACE))
+
+            continue
+
         if len(files) == 1:
             anat_data[name] = files[0]
         elif len(files) > 1:
-            files_str = '\n\t'.join(files)
             raise ValueError(
-                f'More than one {name} found.\nFiles found:\n\t{files_str}\nQuery: {query}'
+                f'More than one file matched the "{name}" query. '
+                'Use --bids-filter-file to narrow the query down to a single file.\n'
+                f'{descriptions[name]}'
             )
         else:
             anat_data[name] = None
@@ -236,33 +460,241 @@ def collect_anatomical_data(
         ),
     )
 
-    status['has_qsiprep_t1w'] = True
-    if not anat_data['acpc_preproc'] or not anat_data['acpc_brain_mask']:
-        LOGGER.warning('No preprocessed anatomical image or brain mask found.')
-        status['has_qsiprep_t1w'] = False
+    status['has_qsiprep_anat'] = True
+    for name in ('acpc_preproc', 'acpc_brain_mask'):
+        if not anat_data[name]:
+            LOGGER.warning(
+                f'No preprocessed anatomical "{name}" file found. '
+                'Anatomical data from the preprocessed dataset will not be used.\n'
+                f'{descriptions[name]}'
+            )
+            status['has_qsiprep_anat'] = False
 
-    status['has_qsiprep_t1w_transforms'] = True
-    if not anat_data['acpc_to_template_xfm'] or not anat_data['template_to_acpc_xfm']:
-        if needs_t1w_transform:
+    # Recent versions of QSIPrep do not write tissue probability maps, so they are optional.
+    status['has_qsiprep_probsegs'] = all(
+        anat_data[name] for name in ('acpc_csf_probseg', 'acpc_gm_probseg', 'acpc_wm_probseg')
+    )
+
+    has_direction = {
+        'acpc_to_template_xfm': any(xfm.frm == ANAT_SPACE for xfm in dataset_edges),
+        'template_to_acpc_xfm': any(xfm.to == ANAT_SPACE for xfm in dataset_edges),
+    }
+    for name, found in has_direction.items():
+        if found:
+            continue
+
+        if needs_anat_transform:
             raise ValueError(
-                'Reconstruction workflow requires a T1w/ACPC-to-template transform. '
-                'None were found.'
+                'The reconstruction workflow requires transforms between AC-PC and '
+                f'template space, but no "{name}" file was found.\n'
+                f'{descriptions[name]}'
             )
 
-        LOGGER.warning('No anat-to-template or template-to-anat transforms found.')
-        status['has_qsiprep_t1w_transforms'] = False
+        LOGGER.warning(f'No "{name}" transform found.\n{descriptions[name]}')
+
+    # Scalar maps only go from the anatomical space to a template, so the output spaces
+    # need the dataset to have transforms in that direction and no other.
+    status['has_qsiprep_anat_transforms'] = has_direction['acpc_to_template_xfm']
+    if not status['has_qsiprep_anat_transforms']:
+        LOGGER.warning(
+            'The input dataset has no anatomical-to-template transforms. '
+            'Template-space outputs and the ROIs for the ODF reports will not be available.'
+        )
     else:
-        # Determine the output space from the transform file
-        status['template_output_space'] = _determine_output_space(anat_data)
+        try:
+            status['output_space_xfms'] = resolve_output_space_transforms(
+                dataset_edges,
+                output_spaces,
+            )
+        except ValueError as exc:
+            raise ValueError(f'{exc} (sub-{subject_id})') from None
+
+        if not config.execution.skip_odf_reports:
+            status['odf_rois_to_acpc_xfm'] = _odf_roi_transforms(dataset_edges)
+
+    status['template_xfm_edges'] = dataset_edges
     return anat_data, status
 
 
-def _determine_output_space(status):
-    """Determine what output space the transform maps to/from"""
-    if not status['template_to_acpc_xfm']:
+def _odf_roi_transforms(dataset_edges):
+    """Find the transforms that bring the ODF report ROIs into the anatomical space.
+
+    The ROIs are drawn in MNI152NLin2009cAsym, whatever the output spaces are. The input
+    dataset's own transform from that template is used when there is one. Otherwise
+    the ROIs are chained through TemplateFlow's template-to-template transforms to a
+    template the dataset does have.
+
+    Parameters
+    ----------
+    dataset_edges : :obj:`list` of :class:`~qsirecon.utils.transforms.Xfm`
+        The template transforms in the input dataset.
+
+    Returns
+    -------
+    files : :obj:`list` of :obj:`str` or None
+        The transforms in the order ANTs takes them.
+        None if no chain was found or a transform could not be downloaded,
+        in which case the ODF figures are not made.
+    """
+    try:
+        try:
+            edges = dataset_edges
+            path = find_transform_chain(edges, ODF_ROI_SPACE, ANAT_SPACE, bidirectional=False)
+        except NoTransformChainError:
+            edges = [*dataset_edges, *templateflow_edges()]
+            path = find_transform_chain(edges, ODF_ROI_SPACE, ANAT_SPACE, bidirectional=False)
+
+        return [
+            fetch_templateflow_xfm(xfm) if xfm.source == 'templateflow' else xfm.path
+            for xfm in chain_files(edges, path)
+        ]
+    except Exception as exc:
+        # The ROIs only feed a report figure, so nothing here should stop the build
+        LOGGER.warning(
+            f'Could not find transforms from {ODF_ROI_SPACE}, the space of the ROIs used in '
+            f'the ODF reports, to the anatomical space ({exc}). The ODF figures will not be '
+            'included in the reports.'
+        )
         return None
 
-    return get_entity(status['template_to_acpc_xfm'], 'from')
+
+def resolve_output_space_transforms(dataset_edges, output_spaces):
+    """Find the anatomical-to-template transforms for every requested output space.
+
+    ``cohort-auto`` is first replaced with the cohort the input dataset was normalized
+    to, and the specs are then de-duplicated, so that two spellings of one space give
+    one set of outputs. Spaces that differ only in resolution share their transforms.
+
+    The input dataset's own transform to a template is used when there is one.
+    Otherwise the dataset's transforms are chained with the template-to-template
+    transforms TemplateFlow distributes (see :func:`_chain_to_template`).
+
+    Parameters
+    ----------
+    dataset_edges : :obj:`list` of :class:`~qsirecon.utils.transforms.Xfm`
+        The template transforms in the input dataset.
+    output_spaces : :obj:`list` of :obj:`~qsirecon.utils.spaces.SpaceSpec`
+        The requested output spaces.
+
+    Returns
+    -------
+    resolved : :obj:`list` of :obj:`dict`
+        One entry per output space and resolution, in the order requested, with:
+
+        - ``token``: the spec as an ``--output-spaces`` token, with its cohort named.
+          :meth:`~qsirecon.utils.spaces.SpaceSpec.from_token` turns it back into a spec.
+        - ``space``: the template, with any cohort appended as ``+<cohort>``.
+        - ``acpc_to_template_xfm``: the transforms that resample an image from the
+          anatomical space into the template, in the order ANTs takes them.
+        - ``transform_path``: the list of spaces a chain goes through, from the
+          anatomical space to the template, or ``None`` when the dataset's own
+          transform is used.
+
+        Every value is a string, a list of strings or ``None``, so the entries can be
+        written to JSON.
+
+    Raises
+    ------
+    ValueError
+        If a requested space cannot be reached. No output space is skipped: asking
+        for a space that cannot be written is treated as a mistake in the request.
+    """
+    normalized_to = sorted({xfm.to for xfm in dataset_edges if xfm.frm == ANAT_SPACE})
+    specs = dedupe_specs(resolve_auto_cohort(spec, normalized_to) for spec in output_spaces)
+
+    chains = {}
+    resolved = []
+    for spec in specs:
+        target = spec.fullname
+        if target not in chains:
+            try:
+                chains[target] = _chain_to_template(dataset_edges, target)
+            except NoTransformChainError as exc:
+                available = ', '.join(_space_token(name) for name in normalized_to)
+                raise ValueError(
+                    f'The output space {spec} was requested, but the input dataset has no '
+                    f'transform to it. It has transforms to: {available}. {exc} '
+                    'Request one of those with --output-spaces, or rerun QSIPrep with '
+                    f'{spec.space} among its --output-spaces.'
+                ) from None
+
+            if chains[target]['transform_path']:
+                LOGGER.warning(
+                    f'The input dataset has no transform to the output space {target}. '
+                    f'Chaining transforms through '
+                    f'{" -> ".join(chains[target]["transform_path"])}, '
+                    'with template-to-template transforms from TemplateFlow.'
+                )
+
+        resolved.append({'token': str(spec), 'space': target, **chains[target]})
+
+    return resolved
+
+
+def _chain_to_template(dataset_edges, target):
+    """Find the transforms that resample an image from the anatomical space into a template.
+
+    The input dataset's own transform is used when there is one. Otherwise the
+    anatomical-to-template transforms in the input dataset are chained with the
+    template-to-template transforms TemplateFlow distributes, which are downloaded
+    if they are on the chain.
+
+    Parameters
+    ----------
+    dataset_edges : :obj:`list` of :class:`~qsirecon.utils.transforms.Xfm`
+        The template transforms in the input dataset.
+    target : :obj:`str`
+        The template, with any cohort appended as ``+<cohort>``.
+
+    Returns
+    -------
+    chain : :obj:`dict`
+        ``acpc_to_template_xfm`` is the list of transform files in the order ANTs takes
+        them.
+        ``transform_path`` is the list of spaces the chain goes through, or ``None``
+        when the dataset's own transform is used.
+
+    Raises
+    ------
+    NoTransformChainError
+        If the template cannot be reached, with the reason as its message.
+    ValueError
+        If the dataset has more than one transform for a step of the chain.
+    """
+    bidirectional = OUTPUT_SPACE_CHAINS_BIDIRECTIONAL
+    try:
+        edges = dataset_edges
+        path = find_transform_chain(edges, ANAT_SPACE, target, bidirectional=bidirectional)
+    except NoTransformChainError:
+        edges = [*dataset_edges, *templateflow_edges()]
+        try:
+            path = find_transform_chain(edges, ANAT_SPACE, target, bidirectional=bidirectional)
+        except NoTransformChainError:
+            raise NoTransformChainError(
+                f'TemplateFlow has no transforms that link them to {target}.'
+            ) from None
+
+    try:
+        steps = chain_files(edges, path)
+    except ValueError as exc:
+        raise ValueError(
+            f'{exc}\nUse --bids-filter-file to narrow the "acpc_to_template_xfm" query down '
+            'to a single file per template.'
+        ) from None
+
+    files = [
+        fetch_templateflow_xfm(xfm) if xfm.source == 'templateflow' else xfm.path for xfm in steps
+    ]
+    return {
+        'acpc_to_template_xfm': files,
+        'transform_path': path if len(path) > 2 else None,
+    }
+
+
+def _space_token(name):
+    """Spell a ``from-``/``to-`` label such as ``MNIInfant+2`` as an --output-spaces token."""
+    template, _, cohort = name.partition('+')
+    return f'{template}:cohort-{cohort}' if cohort else template
 
 
 def write_derivative_description(
@@ -558,27 +990,69 @@ def get_entity(filename, entity):
     return entity_value
 
 
-def get_iterable_dwis_and_anats(layout):
-    """Look through the BIDS Layout for DWIs and their corresponding anats.
+def get_iterable_dwis_and_anats(layout, bids_filters=None, session_id=None):
+    """Pair each preprocessed DWI with the anatomical image it should use.
+
+    DWIs are found by querying for ``desc-preproc`` ``dwi`` images in ``T1w`` or ``ACPC``
+    space in any session.
+    The ``dwi`` entry of ``bids_filters`` is added to that query, and its values replace
+    the defaults for the same entities.
+    For each DWI, the anatomical candidates are the ``T1w`` and ``T2w`` images in AC-PC
+    space (or without a ``space`` entity) from the DWI's own subject, in the DWI's own
+    session or, if that session has none, at the subject level.
+    The ``space-ACPC`` images are preferred over ones without a ``space`` entity.
+    When both a T1w and a T2w are available, the modality listed first in
+    :data:`ANAT_MODALITY_PREFERENCE` is chosen.
+
+    The anatomical image returned here determines which session's anatomical derivatives
+    are collected (see :func:`collect_anatomical_data`) and which DWIs share one
+    anatomical workflow.
+    The image itself is collected again by :func:`collect_anatomical_data`.
+
+    Parameters
+    ----------
+    layout : :obj:`bids.layout.BIDSLayout`
+        Layout of the preprocessed input dataset.
+    bids_filters : :obj:`dict` or None, optional
+        BIDS filters from ``--bids-filter-file``, keyed by query name.
+        Only the ``dwi`` entry is used here.
+        For example, ``{"dwi": {"session": "pre"}}`` selects the DWIs from session
+        ``pre`` only.
+    session_id : :obj:`list` of :obj:`str` or None, optional
+        Session labels from ``--session-id``, without the ``ses-`` prefix.
+        DWIs from other sessions are dropped, after ``bids_filters`` is applied.
+        DWIs without a session are kept, as they are when the other sessions are left out
+        of the index (see :meth:`qsirecon.config.execution.init`).
 
     Returns
     -------
-    dwis_and_anats : list of tuple
-        List of two-element tuples where the first element is a DWI scan and the second is
-        the corresponding anatomical scan.
+    dwis_and_anats : :obj:`list` of :obj:`tuple`
+        One two-element tuple per DWI.
+        The first element is the DWI :obj:`bids.layout.BIDSFile` and the second is the
+        anatomical :obj:`bids.layout.BIDSFile`, or ``None`` if no anatomical image was
+        found for that DWI.
     """
     from bids.layout import Query
 
+    dwi_query = {
+        'suffix': 'dwi',
+        'session': Query.OPTIONAL,
+        'space': ['T1w', 'ACPC'],
+        'desc': 'preproc',
+        'extension': ['nii', 'nii.gz'],
+    }
+    dwi_query.update((bids_filters or {}).get('dwi', {}))
+
     dwis_and_anats = []
-    dwi_files = layout.get(
-        suffix='dwi',
-        session=Query.OPTIONAL,
-        space=['T1w', 'ACPC'],
-        extension=['nii', 'nii.gz'],
-    )
+    dwi_files = layout.get(**dwi_query)
+    if session_id:
+        # An existing PyBIDS database may index sessions that were not requested.
+        dwi_files = [f for f in dwi_files if f.entities.get('session') in (None, *session_id)]
 
     for dwi_scan in dwi_files:
+        subject = dwi_scan.entities['subject']
         subject_level_anats = layout.get(
+            subject=subject,
             suffix=['T1w', 'T2w'],
             session=Query.NONE,
             space=[Query.NONE, 'ACPC'],
@@ -588,6 +1062,7 @@ def get_iterable_dwis_and_anats(layout):
         session_level_anats = []
         if dwi_session := dwi_scan.entities.get('session'):
             session_level_anats = layout.get(
+                subject=subject,
                 suffix=['T1w', 'T2w'],
                 session=dwi_session,
                 space=[Query.NONE, 'ACPC'],
@@ -598,7 +1073,7 @@ def get_iterable_dwis_and_anats(layout):
             anat_scan = None
         else:
             best_anat_source = session_level_anats or subject_level_anats
-            anat_scan = best_anat_source[0]
+            anat_scan = _select_preferred_anat(_prefer_acpc_space(best_anat_source))[0]
 
         dwis_and_anats.append((dwi_scan, anat_scan))
     return dwis_and_anats

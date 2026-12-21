@@ -27,6 +27,18 @@
 from .. import config
 
 
+def find_crash_files():
+    """Find the crash files that the current run wrote for any of its participants."""
+    crash_files = []
+    for subject in config.execution.participant_label:
+        crash_dir = (
+            config.execution.output_dir / f'sub-{subject}' / 'log' / config.execution.run_uuid
+        )
+        crash_files += sorted(crash_dir.glob('crash*.*'))
+
+    return crash_files
+
+
 def main():
     """Entry point."""
     import gc
@@ -132,17 +144,18 @@ def main():
     errno = 1  # Default is error exit unless otherwise set
     try:
         qsirecon_wf.run(**config.nipype.get_plugin())
+
+        # Nipype may return normally after a node failed, so do not rely on it alone.
+        crash_files = find_crash_files()
+        if crash_files:
+            file_list = '\n'.join(str(crash_file) for crash_file in crash_files)
+            raise RuntimeError(f'{len(crash_files)} node(s) failed. Crash files:\n{file_list}')
     except Exception as e:
         if not config.execution.notrack:
             from ..utils.sentry import process_crashfile
 
-            crashfolders = [
-                output_dir / f'sub-{s}' / 'log' / config.execution.run_uuid
-                for s in config.execution.participant_label
-            ]
-            for crashfolder in crashfolders:
-                for crashfile in crashfolder.glob('crash*.*'):
-                    process_crashfile(crashfile)
+            for crash_file in find_crash_files():
+                process_crashfile(crash_file)
 
             if sentry_sdk is not None and 'Workflow did not execute cleanly' not in str(e):
                 sentry_sdk.capture_exception(e)

@@ -12,28 +12,30 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "Topic :: Scientific/Engineering :: Image Recognition",
     "License :: OSI Approved :: BSD License",
-    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
 ]
 license = {file = "LICENSE"}
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     'importlib_resources; python_version < "3.11"',
-    "dipy>=1.10.0,<1.11.0",
+    # FORCE arrives in 1.12.0; its per-parameter uncertainty maps in 1.12.1.
+    "dipy>=1.12.1,<1.13.0",
     "dmri-amico == 2.0.3",
     "filelock",
-    "fury",
     "indexed_gzip <= 1.8.7",
     "Ingress2QSIRecon ~= 0.3",
     "jinja2 < 3.1",
     "networkx ~= 2.8.8",
     "nibabel <= 6.0.0",
     "nilearn == 0.10.1",
-    "nipype == 1.9.1",
+    "nipype == 1.11.0",
     "nireports >= 24.0.3",
     "niworkflows >= 1.13,< 1.14",
     "packaging",  # for version string parsing
     "psutil <= 5.9.8",
-    "pyAFQ == 2.0",
+    # The nn extra (onnxruntime) runs SynthSeg2 when there are no tissue probability maps.
+    # MPAT (the mpat extra) needs pyAFQ 3.4 or newer.
+    "pyAFQ[nn] >= 3.4, < 4",
     "pybids",
     "pyyaml",
     "requests",
@@ -43,9 +45,12 @@ dependencies = [
     "sentry_sdk",
     "SimpleITK",
     "svgutils <= 0.3.4",
+    # TractSeg does not declare PyTorch. The pixi environments take the CPU-only build from
+    # PyTorch's index (see tool.pixi.pypi-dependencies); a plain pip install pulls the much
+    # larger CUDA build from PyPI.
+    "torch",
+    "TractSeg == 2.10",
     "transforms3d",
-    "vtk",
-    "xvfbwrapper",
 ]
 dynamic = ["version"]
 
@@ -86,16 +91,19 @@ maint = [
     "fuzzywuzzy",
     "python-Levenshtein",
 ]
+# MPAT is not on PyPI, so it is pinned to a commit. The container installs this extra.
+mpat = [
+    "mpat-tractography @ git+https://github.com/rokemlab/MPAT.git@597a9444dd9449d7ff661b636e94a1034b0a313e",
+]
 
 # Aliases
-all = ["qsirecon[dev,doc,maint,tests]"]
+all = ["qsirecon[dev,doc,maint,mpat,tests]"]
 
 [project.scripts]
 qsirecon = "qsirecon.cli.run:main"
 mif2fib = "qsirecon.cli.convertODFs:mif_to_fib"
 fib2mif = "qsirecon.cli.convertODFs:fib_to_mif"
 qsirecon_group_report = "qsirecon.cli.group_report:aggregate_reports"
-recon_plot = "qsirecon.cli.recon_plot:recon_plot"
 
 #
 # Hatch configurations
@@ -140,10 +148,16 @@ test = { features = ["editable", "tests"], solve-group = "default" }
 qsirecon = { features = ["production", "container"], solve-group = "production" }
 
 [tool.pixi.feature.editable.pypi-dependencies]
-qsirecon = { path = ".", editable = true }
+qsirecon = { path = ".", editable = true, extras = ["mpat"] }
 
 [tool.pixi.feature.production.pypi-dependencies]
-qsirecon = { path = ".", editable = false }
+qsirecon = { path = ".", editable = false, extras = ["mpat"] }
+
+# CPU-only PyTorch for TractSeg, from PyTorch's own index: PyPI's Linux build bundles CUDA,
+# which would add about 3.5 GB to the image. conda-forge's CPU builds are no alternative:
+# the MKL build switches the whole environment's BLAS to MKL, and the generic one needs nomkl.
+[tool.pixi.pypi-dependencies]
+torch = { version = ">=2.10", index = "https://download.pytorch.org/whl/cpu" }
 
 [tool.pixi.tasks]
 
@@ -151,14 +165,14 @@ qsirecon = { path = ".", editable = false }
 numpy = ">=1.26,<1.27"
 
 [tool.pixi.dependencies]
-python = "3.10.*"
+python = "3.11.*"
 nodejs = "20.*"
 mkl = "*"
 mkl-service = "*"
 numpy = "1.26.*"
 scipy = "1.11.*"
 matplotlib = "3.8.*"
-pandas = "1.5.*"
+pandas = "2.2.*"
 h5py = "3.10.*"
 graphviz = "*"
 pandoc = "*"
@@ -282,11 +296,11 @@ quote-style = "single"
 addopts = '-m "not integration"'
 markers = [
     "integration: integration tests to skip by default",
-    "mrtrix_singleshell_ss3t_act: test 1",
     "mrtrix_singleshell_ss3t_noact: test 2",
     "amico_noddi: test 5",
     "dipy_mapmri: test 7",
     "dipy_dki: test 8",
+    "dipy_force: test 31",
     "dsi_studio_gqi_recon: test 9",
     "scalar_mapper: test 17",
     "pyafq_recon_external_trk: test 18",
@@ -301,6 +315,8 @@ markers = [
     "mrtrix3_recon_with_response_functions: test 28",
     "chen_autotrack: test 29",
     "abcd_rsi: test 30",
+    "mpat_recon: test 32",
+    "tractseg_recon: test 33",
 ]
 env = [
     "RUNNING_PYTEST = 1",
@@ -334,4 +350,5 @@ skip = '.git,*.pdf,*.svg,*.html,dataset_description.json,*.gii,pixi.lock,./qsire
 # Gage, Joo, Sepulcre - author names
 # numer - abbreviation for numerator
 # ND - RSI directional signal component
-ignore-words-list = 'te,weill,reson,DNE,fo,fixel,fixels,pres,Gage,Joo,Sepulcre,numer,ND'
+# nd - abbreviation for a scalar
+ignore-words-list = 'te,weill,reson,DNE,fo,fixel,fixels,pres,Gage,Joo,Sepulcre,numer,ND,nd'

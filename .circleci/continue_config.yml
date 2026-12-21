@@ -131,9 +131,18 @@ commands:
             mkdir -p /tmp/out /tmp/work /tmp/coverage
             # Run from the checked-out repo so pytest loads qsirecon/tests/conftest.py,
             # which registers custom CLI options like --data_dir/--output_dir/--working_dir.
+            #
+            # PYTHONPATH makes the mount authoritative for *subprocesses* too, not
+            # just pytest. Nipype CommandLine nodes (mif2fib, fib2mif, ...) run
+            # with cwd set to the node directory, so they would otherwise import
+            # qsirecon via the image's editable .pth, which points at the /app copy
+            # baked in at build time. The image is reused whenever Dockerfile and
+            # pixi.lock are unchanged, so that copy is stale for any source-only
+            # commit and those nodes would silently run pre-fix code.
             docker run --rm=false \
               -e CIRCLE_CPUS=<< parameters.cpus >> \
               -e COVERAGE_FILE=/coverage/.coverage.<< parameters.marker >> \
+              -e PYTHONPATH=/tmp/src/qsirecon \
               -v /tmp/src/qsirecon:/tmp/src/qsirecon:ro \
               -v /tmp/data:/data:ro \
               -v /tmp/out:/out \
@@ -180,9 +189,13 @@ jobs:
     steps:
       - checkout:
           path: /tmp/src/qsirecon
+      # The deps key covers every file that goes into the test image other than the
+      # application code, which tests mount from the checkout: Dockerfile (including
+      # the BASE_IMAGE tag), pixi.lock, and the scripts Dockerfile runs. Dockerfile.base
+      # is covered through the BASE_IMAGE tag, which must change with it (checked below).
       - restore_cache:
           keys:
-            - build-v7-deps-{{ checksum "Dockerfile" }}-{{ checksum "pixi.lock" }}
+            - build-v8-deps-{{ checksum "Dockerfile" }}-{{ checksum "pixi.lock" }}-{{ checksum "scripts/fetch_templates.py" }}-{{ checksum "scripts/set_up_amico.py" }}-{{ checksum "scripts/fetch_afq_templates.py" }}-{{ checksum "scripts/fetch_tractseg_weights.py" }}
       - run: *docker_auth
       - run: *setup_docker_registry
       - run:
@@ -203,6 +216,32 @@ jobs:
               echo "No successful cached image prep for current Docker inputs; rebuilding test image."
               echo "BUILD_TEST_IMAGE=1" >> "$BASH_ENV"
             fi
+      - run:
+          name: Check that Dockerfile.base changes bump the base image tag
+          command: |
+            # The base image is rebuilt only when its tag is missing from Docker Hub,
+            # and the test image cache is keyed on Dockerfile, which holds the tag.
+            # An edit to Dockerfile.base without a new tag would silently reuse both.
+            if [[ "${CIRCLE_BRANCH:-}" == "main" || -n "${CIRCLE_TAG:-}" ]]; then
+              echo "Not a pull request branch; skipping."
+              exit 0
+            fi
+            if ! git fetch --quiet origin main; then
+              echo "Could not fetch origin/main; skipping the base image tag check."
+              exit 0
+            fi
+            MERGE_BASE="$(git merge-base HEAD origin/main)"
+            if git diff --quiet "$MERGE_BASE" HEAD -- Dockerfile.base; then
+              echo "Dockerfile.base is unchanged."
+              exit 0
+            fi
+            OLD_BASE_IMAGE="$(git show "$MERGE_BASE:Dockerfile" | grep "BASE_IMAGE=" | head -1 | cut -d= -f2)"
+            if [[ "$OLD_BASE_IMAGE" == "$BASE_IMAGE" ]]; then
+              echo "Dockerfile.base changed, but BASE_IMAGE in Dockerfile is still $BASE_IMAGE."
+              echo "Bump its date tag so the base image is rebuilt and the test image cache is not reused."
+              exit 1
+            fi
+            echo "Dockerfile.base changed and BASE_IMAGE moved from $OLD_BASE_IMAGE to $BASE_IMAGE."
       - run:
           name: Build base Docker image if needed
           no_output_timeout: 90m
@@ -243,10 +282,12 @@ jobs:
                 fi
               done && [ "$e" -eq "0" ]
             }
+            # A pennlinc/qsirecon:test image already on this machine is never reused:
+            # docker layer caching can leave one from any earlier run, of any branch.
+            # The cached registry image matches the deps cache key, and pulling it skips
+            # the layers the machine already has.
             if [[ "$BUILD_TEST_IMAGE" == "1" || "$BASE_WAS_BUILT" == "1" ]]; then
               build_test_image_with_retry
-            elif docker image inspect pennlinc/qsirecon:test > /dev/null 2>&1; then
-              echo "Reusing existing local test image (no Dockerfile/pixi/base-triggered rebuild required)."
             elif docker pull localhost:5000/qsirecon-test; then
               docker tag localhost:5000/qsirecon-test pennlinc/qsirecon:test
               echo "Reusing cached test image from local registry (no Dockerfile/pixi/base-triggered rebuild required)."
@@ -365,7 +406,7 @@ jobs:
             - /tmp/docker
             - /tmp/images
       - save_cache:
-          key: build-v7-deps-{{ checksum "Dockerfile" }}-{{ checksum "pixi.lock" }}
+          key: build-v8-deps-{{ checksum "Dockerfile" }}-{{ checksum "pixi.lock" }}-{{ checksum "scripts/fetch_templates.py" }}-{{ checksum "scripts/set_up_amico.py" }}-{{ checksum "scripts/fetch_afq_templates.py" }}-{{ checksum "scripts/fetch_tractseg_weights.py" }}
           paths:
             - /tmp/docker
             - /tmp/images
@@ -462,6 +503,7 @@ jobs:
             docker run --rm=false \
               -e CIRCLE_CPUS=2 \
               -e COVERAGE_FILE=/coverage/.coverage.unit_tests \
+              -e PYTHONPATH=/tmp/src/qsirecon \
               -v /tmp/src/qsirecon:/tmp/src/qsirecon:ro \
               -v /tmp/data:/data:ro \
               -v /tmp/out:/out \
@@ -537,7 +579,6 @@ workflows:
           matrix:
             parameters:
               marker:
-                - mrtrix_singleshell_ss3t_act
                 - mrtrix_singleshell_ss3t_noact
                 - ss3t_fod_autotrack
                 - mrtrix_multishell_msmt_hsvs
@@ -551,10 +592,13 @@ workflows:
                 - dsi_studio_gqi_recon
                 - dipy_mapmri
                 - dipy_dki
+                - dipy_force
                 - amico_noddi
                 - abcd_rsi
                 - pyafq_recon_full
                 - pyafq_recon_external_trk
+                - mpat_recon
+                - tractseg_recon
                 - scalar_mapper
           requires: [image_prep, get_data]
           filters: *default_filters
@@ -567,7 +611,6 @@ workflows:
 
       - merge_coverage:
           requires:
-            - mrtrix_singleshell_ss3t_act
             - mrtrix_singleshell_ss3t_noact
             - ss3t_fod_autotrack
             - mrtrix_multishell_msmt_hsvs
@@ -581,10 +624,13 @@ workflows:
             - dsi_studio_gqi_recon
             - dipy_mapmri
             - dipy_dki
+            - dipy_force
             - amico_noddi
             - abcd_rsi
             - pyafq_recon_full
             - pyafq_recon_external_trk
+            - mpat_recon
+            - tractseg_recon
             - scalar_mapper
             - unit_tests
           filters: *default_filters

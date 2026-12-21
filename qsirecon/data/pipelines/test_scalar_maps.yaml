@@ -35,6 +35,10 @@ nodes:
         yield_rate: 1.0e-06
     qsirecon_suffix: DSIStudio
     software: DSI Studio
+-   action: bundle_shape
+    input: autotrackgqi
+    name: bundle_shape
+    software: qsirecon
 -   action: export
     input: dsistudio_gqi
     name: gqi_scalars

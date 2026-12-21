@@ -4,6 +4,7 @@ import logging
 import os.path as op
 import subprocess
 
+import nibabel as nb
 import nilearn.image as nim
 import numpy as np
 import pandas as pd
@@ -24,6 +25,38 @@ from nipype.utils.filemanip import fname_presuffix
 from .bids import get_bids_params
 
 LOGGER = logging.getLogger('nipype.interface')
+
+
+def _is_scalar_map(path, target):
+    """Check that an image has one value per voxel, and warn that it is skipped if not.
+
+    Multi-volume images, such as MAPMRI coefficients, are not scalar maps.
+    Their values can depend on orientation, so their volumes can't be warped separately,
+    and averaging over them is meaningless.
+
+    Parameters
+    ----------
+    path : :obj:`str`
+        Path to the image.
+    target : :obj:`str`
+        What the image would be mapped to, for the warning.
+
+    Returns
+    -------
+    :obj:`bool`
+        True if the image is 3D or only has trailing singleton dimensions.
+    """
+    shape = nb.load(path).shape
+    if all(n_volumes == 1 for n_volumes in shape[3:]):
+        return True
+
+    LOGGER.warning(
+        'Not mapping %s to %s: only 3D scalar maps can be mapped, but this image has shape %s.',
+        path,
+        target,
+        shape,
+    )
+    return False
 
 
 class ScalarMapperInputSpec(BaseInterfaceInputSpec):
@@ -98,6 +131,11 @@ class BundleMapper(ScalarMapper):
 
     def _do_mapping(self, runtime):
         self._load_scalars()
+        scalar_maps = [
+            recon_scalar
+            for recon_scalar in self.recon_scalars
+            if _is_scalar_map(recon_scalar['path'], 'bundles')
+        ]
         bundle_dfs = []
         tdi_dfs = []
         source_suffix = self.inputs.mapping_metadata.get('qsirecon_suffix', 'QSIRecon')
@@ -137,7 +175,7 @@ class BundleMapper(ScalarMapper):
             # Then get the same stats for the scalars
             bundle_dfs.extend(
                 calculate_mask_stats(bundle_masker, tck_name, 'bundle', recon_scalar, tdi_weights)
-                for recon_scalar in self.inputs.recon_scalars
+                for recon_scalar in scalar_maps
             )
 
         # Write the scalar summary df
@@ -211,9 +249,20 @@ def calculate_mask_stats(
 
 class _TemplateMapperInputSpec(ScalarMapperInputSpec):
     template_reference_image = File(exists=True, mandatory=True)
-    to_template_transform = File(exists=True, mandatory=True)
+    to_template_transform = InputMultiObject(
+        File(exists=True),
+        mandatory=True,
+        desc=(
+            'Transform(s) from the space of the scalar maps to the template, '
+            'in the order ANTs takes them.'
+        ),
+    )
     interpolation = traits.Str('NearestNeighbor', usedefault=True)
-    template_space = traits.Str(mandatory=True)
+    template_space = traits.Str(
+        mandatory=True,
+        desc='The template name, without the cohort (the space entity of the outputs).',
+    )
+    template_cohort = traits.Str(desc='The cohort of the template, if it has cohorts.')
 
 
 class _TemplateMapperOutputSpec(ScalarMapperOutputSpec):
@@ -234,6 +283,10 @@ class TemplateMapper(ScalarMapper):
             if recon_scalar.get('reorient_on_resample', False):
                 # LOGGER.info(f"Skipping {recon_scalar}")
                 continue
+
+            if not _is_scalar_map(recon_scalar['path'], self.inputs.template_space):
+                continue
+
             new_metadata = recon_scalar.copy()
             output_fname = op.split(recon_scalar['path'])[1]
             output_fname = output_fname.replace('_space-T1w_', '_transformed_').replace(
@@ -244,7 +297,7 @@ class TemplateMapper(ScalarMapper):
             transform = ants.ApplyTransforms(
                 input_image=recon_scalar['path'],
                 dimension=3,
-                transforms=[self.inputs.to_template_transform],
+                transforms=self.inputs.to_template_transform,
                 reference_image=self.inputs.template_reference_image,
                 output_image=output_fname,
                 interpolation=self.inputs.interpolation,
@@ -258,7 +311,11 @@ class TemplateMapper(ScalarMapper):
             new_metadata['path'] = output_fname
             if 'bids' not in new_metadata:
                 raise Exception(f'incomplete metadata spec {new_metadata}')
-            new_metadata['bids']['space'] = self.inputs.template_space
+            # A new dictionary, so that the entities of the scalar in the space of the DWI,
+            # and those of the same scalar in other template spaces, are left alone
+            new_metadata['bids'] = {**new_metadata['bids'], 'space': self.inputs.template_space}
+            if isdefined(self.inputs.template_cohort):
+                new_metadata['bids']['cohort'] = self.inputs.template_cohort
             resampled_image_metadata.append(new_metadata)
 
         self._results['template_space_scalars'] = resampled_images

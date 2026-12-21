@@ -141,6 +141,6 @@ and ``desc-``::
                   <source_entities>_model-<model>_stat-cnr[_desc-b<bval>]_dwimap.nii.gz
                   <source_entities>_stat-mean_desc-jacobian_dwimap.nii.gz
                   <source_entities>_stat-magnitude_desc-sdc_dwimap.nii.gz
-                  <source_entities>_space-<template>_stat-pooledstd_desc-noise_dwimap.nii.gz
+                  <source_entities>_space-<template>_res-<label>_stat-pooledstd_desc-noise_dwimap.nii.gz
                   <source_entities>_bundles-<bundle_source>_scalarstats.tsv
                   ...

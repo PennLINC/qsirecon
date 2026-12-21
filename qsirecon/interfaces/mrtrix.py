@@ -38,6 +38,7 @@ from nipype.utils.filemanip import fname_presuffix, split_filename, which
 from scipy.io.matlab import loadmat, savemat
 
 from ..utils.misc import mrtrix_response_function_to_bids
+from ..utils.multiproc import QSIReconMultiProcPlugin
 
 LOGGER = logging.getLogger('nipype.interface')
 RC3_ROOT = which('average_response')  # Only exists in RC3
@@ -977,15 +978,14 @@ class MRTrixAtlasGraph(SimpleInterface):
         workflow.config['execution']['remove_unnecessary_outputs'] = 'false'
         workflow.base_dir = cwd
         if nthreads > 1:
-            plugin_settings = {
-                'plugin': 'MultiProc',
-                'plugin_args': {
+            plugin = QSIReconMultiProcPlugin(
+                plugin_args={
                     'raise_insufficient': False,
                     'maxtasksperchild': 1,
                     'n_procs': nthreads,
                 },
-            }
-            wf_result = workflow.run(**plugin_settings)
+            )
+            wf_result = workflow.run(plugin=plugin)
         else:
             wf_result = workflow.run()
 
@@ -1206,3 +1206,39 @@ class TransformHeader(CommandLine):
     input_spec = _TransformHeaderInputSpec
     output_spec = _TransformHeaderOutputSpec
     _cmd = 'mrtransform -strides -1,-2,3'
+
+
+class _SH2PeaksInputSpec(MRTrix3BaseInputSpec):
+    in_file = File(
+        exists=True,
+        mandatory=True,
+        argstr='%s',
+        position=-2,
+        desc='image of spherical harmonic (SH) coefficients, such as a WM FOD',
+    )
+    out_file = File(
+        argstr='%s',
+        position=-1,
+        name_source='in_file',
+        name_template='%s_peaks.nii.gz',
+        keep_extension=False,
+        desc='output peaks image (4D, three values per peak)',
+    )
+    num = traits.Int(argstr='-num %d', desc='number of peaks to extract per voxel (default: 3)')
+    mask_file = File(exists=True, argstr='-mask %s', desc='only extract peaks inside this mask')
+
+
+class _SH2PeaksOutputSpec(TraitedSpec):
+    out_file = File(exists=True, desc='peaks image')
+
+
+class SH2Peaks(MRTrix3Base):
+    """Extract the largest peaks of a spherical harmonic function in each voxel.
+
+    The peak directions are written in scanner (world) coordinates,
+    whatever the voxel axes of the image are.
+    """
+
+    _cmd = 'sh2peaks'
+    input_spec = _SH2PeaksInputSpec
+    output_spec = _SH2PeaksOutputSpec

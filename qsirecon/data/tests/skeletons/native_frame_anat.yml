@@ -1,0 +1,75 @@
+# Skeleton based on QSIPrep >= 26.2 derivatives from a run with
+# --output-spaces acpc:res-nativemin anat MNI152NLin2009cAsym.
+# Because anat is among the output spaces, QSIPrep writes the preprocessed T1w, brain
+# mask and dseg twice: in AC-PC space (space-ACPC) and in the anatomical frame before
+# AC-PC alignment (no space entity). The DWI is written in both spaces too.
+"01":
+  - anat:
+    - from: ACPC
+      to: anat
+      mode: image
+      suffix: xfm
+      extension: .mat
+    - from: ACPC
+      to: MNI152NLin2009cAsym
+      mode: image
+      suffix: xfm
+      extension: .h5
+    - from: anat
+      to: ACPC
+      mode: image
+      suffix: xfm
+      extension: .mat
+    - from: MNI152NLin2009cAsym
+      to: ACPC
+      mode: image
+      suffix: xfm
+      extension: .h5
+    - space: ACPC
+      desc: aseg
+      suffix: dseg
+      extension: .nii.gz
+    - space: ACPC
+      desc: brain
+      suffix: mask
+      extension: .nii.gz
+    - space: ACPC
+      desc: preproc
+      suffix: T1w
+      extension: .nii.gz
+    - space: ACPC
+      suffix: dseg
+      extension: .nii.gz
+    - desc: brain
+      suffix: mask
+      extension: .nii.gz
+    - desc: preproc
+      suffix: T1w
+      extension: .nii.gz
+    - suffix: dseg
+      extension: .nii.gz
+    dwi:
+    - acq: abcdPA
+      space: ACPC
+      res: nativemin
+      desc: brain
+      suffix: mask
+      extension: .nii.gz
+    - acq: abcdPA
+      space: ACPC
+      res: nativemin
+      desc: preproc
+      suffix: dwi
+      extension: .nii.gz
+    - acq: abcdPA
+      space: ACPC
+      res: nativemin
+      desc: preproc
+      suffix: dwiref
+      extension: .nii.gz
+    - acq: abcdPA
+      space: anat
+      res: nativemin
+      desc: preproc
+      suffix: dwi
+      extension: .nii.gz

@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=pennlinc/qsirecon-base:20260724
+ARG BASE_IMAGE=pennlinc/qsirecon-base:20261214
 
 FROM ghcr.io/prefix-dev/pixi:0.58.0 AS build
 RUN apt-get update && \
@@ -42,12 +42,26 @@ RUN uv pip install --system templateflow
 COPY scripts/fetch_templates.py fetch_templates.py
 RUN python fetch_templates.py
 
+#
+# Pre-fetch the TractSeg weights, so neither CI nor users download them from Zenodo at run time
+#
+FROM ghcr.io/astral-sh/uv:python3.12-alpine AS tractseg_cache
+COPY scripts/fetch_tractseg_weights.py fetch_tractseg_weights.py
+RUN python fetch_tractseg_weights.py --weights-dir /tractseg
+
 FROM ${BASE_IMAGE} AS base
 WORKDIR /home/qsirecon
 ENV HOME="/home/qsirecon"
-ENV DIPY_HOME="/home/qsirecon/.dipy"
+# Where AMICO's precomputed rotation matrices live. QSIRecon points AMICO here itself, so
+# DIPY_HOME stays free for users to set to a directory outside the image.
+ENV QSIRECON_AMICO_HOME="/home/qsirecon/.dipy"
+# Pinned so pyAFQ finds its cached templates when the container runs with another HOME.
+ENV AFQ_HOME="/home/qsirecon/AFQ_data"
+# Where TractSeg looks for its pretrained weights, whatever HOME is
+ENV TRACTSEG_WEIGHTS_DIR="/home/qsirecon/.tractseg"
 
 COPY --link --from=templates /templateflow /home/qsirecon/.cache/templateflow
+COPY --link --from=tractseg_cache /tractseg /home/qsirecon/.tractseg
 RUN chmod -R go=u $HOME
 
 WORKDIR /tmp
@@ -55,7 +69,15 @@ WORKDIR /tmp
 FROM base AS amico_cache
 COPY --link --from=build /app/.pixi/envs/qsirecon /app/.pixi/envs/qsirecon
 COPY scripts/set_up_amico.py set_up_amico.py
-RUN mkdir -p ${HOME}/.dipy && /app/.pixi/envs/qsirecon/bin/python set_up_amico.py
+RUN mkdir -p ${QSIRECON_AMICO_HOME} && \
+    DIPY_HOME=${QSIRECON_AMICO_HOME} /app/.pixi/envs/qsirecon/bin/python set_up_amico.py
+
+# pyAFQ bundle templates and SynthSeg2 model, so neither CI nor users download them from
+# figshare at run time.
+FROM base AS afq_cache
+COPY --link --from=build /app/.pixi/envs/qsirecon /app/.pixi/envs/qsirecon
+COPY scripts/fetch_afq_templates.py fetch_afq_templates.py
+RUN /app/.pixi/envs/qsirecon/bin/python fetch_afq_templates.py && chmod -R go=u ${AFQ_HOME}
 
 FROM base AS test
 ARG VCS_REF
@@ -64,6 +86,7 @@ LABEL org.opencontainers.image.revision=$VCS_REF \
 COPY --link --from=build /app/.pixi/envs/test /app/.pixi/envs/test
 COPY --link --from=build /test-shell-hook.sh /shell-hook.sh
 COPY --link --from=amico_cache /home/qsirecon/.dipy /home/qsirecon/.dipy
+COPY --link --from=afq_cache /home/qsirecon/AFQ_data /home/qsirecon/AFQ_data
 RUN cat /shell-hook.sh >> $HOME/.bashrc
 ENV PATH="/app/.pixi/envs/test/bin:$PATH"
 ENV FSLDIR="/app/.pixi/envs/test"
@@ -72,6 +95,7 @@ FROM base AS qsirecon
 COPY --link --from=build /app/.pixi/envs/qsirecon /app/.pixi/envs/qsirecon
 COPY --link --from=build /shell-hook.sh /shell-hook.sh
 COPY --link --from=amico_cache /home/qsirecon/.dipy /home/qsirecon/.dipy
+COPY --link --from=afq_cache /home/qsirecon/AFQ_data /home/qsirecon/AFQ_data
 RUN cat /shell-hook.sh >> $HOME/.bashrc
 ENV PATH="/app/.pixi/envs/qsirecon/bin:$PATH"
 ENV FSLDIR="/app/.pixi/envs/qsirecon"

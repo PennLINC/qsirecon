@@ -37,6 +37,31 @@ from .qc_maps import QSIPREP_QC_MAP_PATTERNS, find_qsiprep_qc_maps
 LOGGER = logging.getLogger('nipype.interface')
 
 
+def find_qsiprep_noise_map(dwi_file, *, reject_ambiguous=False):
+    """Find the QSIPrep noise map and sidecar matching a preprocessed DWI."""
+    directory, name, _ = split_filename(str(dwi_file))
+    if not name.endswith('_desc-preproc_dwi'):
+        return {}
+
+    stem = op.join(
+        directory, name.removesuffix('_desc-preproc_dwi') + '_stat-std_desc-noise_dwimap'
+    )
+    maps = glob(stem + '.nii*')
+    if len(maps) > 1 and reject_ambiguous:
+        raise ValueError(
+            f'RESTORE found multiple QSIPrep noise maps for {dwi_file}. '
+            f'Keep only the matching map from {", ".join(sorted(maps))}.'
+        )
+    if len(maps) != 1:
+        return {}
+
+    files = {'noise_map': maps[0]}
+    sidecar = stem + '.json'
+    if op.isfile(sidecar):
+        files['noise_map_json'] = sidecar
+    return files
+
+
 class QSIPrepDWIIngressInputSpec(BaseInterfaceInputSpec):
     # DWI files
     dwi_file = File(exists=True)
@@ -61,6 +86,8 @@ class QSIPrepDWIIngressOutputSpec(TraitedSpec):
     confounds_file = File(exists=True)
     dwi_file = File(exists=True)
     local_bvec_file = File()
+    noise_map = File(exists=True, desc='QSIPrep noise standard deviation map on the DWI grid')
+    noise_map_json = File(exists=True, desc='JSON sidecar for the noise standard deviation map')
     mask_file = File()
     dwi_ref = File(exists=True)
     qc_file = File(exists=True)
@@ -91,6 +118,7 @@ class QSIPrepDWIIngress(SimpleInterface):
         self._get_if_exists('local_bvec_file', op.join(out_root, fname[:-3] + 'bvec.nii*'))
         self._get_if_exists('b_file', op.join(out_root, fname + '.b'))
         self._get_if_exists('mask_file', op.join(out_root, fname[:-11] + 'brain_mask.nii*'))
+        self._results.update(find_qsiprep_noise_map(self.inputs.dwi_file))
         # QSIPrep >= 27 names the reference after the series it accompanies
         # (..._desc-preproc_dwiref.nii.gz), so it cannot collide with the
         # subject-level dwiref template. Older derivatives dropped the desc.

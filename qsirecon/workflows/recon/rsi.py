@@ -55,9 +55,6 @@ def init_rsi_fit_wf(
     )
     omp_nthreads = config.nipype.omp_nthreads
 
-    # RSI does not produce ODF peaks, so there is no peaks report to skip
-    params.pop('plot_reports', None)
-
     recon_scalars = pe.Node(
         RSIReconScalars(
             dismiss_entities=['desc'],

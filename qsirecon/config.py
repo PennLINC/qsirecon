@@ -356,6 +356,13 @@ class nipype(_Config):
             out['plugin_args']['n_procs'] = int(cls.nprocs)
             if cls.memory_gb:
                 out['plugin_args']['memory_gb'] = float(cls.memory_gb)
+
+        if cls.plugin == 'MultiProc':
+            from .utils.multiproc import QSIReconMultiProcPlugin
+
+            # Nipype takes the arguments from the plugin when it gets an object.
+            out['plugin'] = QSIReconMultiProcPlugin(plugin_args=out['plugin_args'])
+
         return out
 
     @classmethod
@@ -405,7 +412,8 @@ class execution(_Config):
     datasets = {}
     """Path(s) to search for other datasets (either derivatives or atlases)."""
     atlases = []
-    """Selection of atlases to apply to the data."""
+    """Selection of atlases to apply to the data, as ``--atlases`` tokens:
+    an atlas name, optionally followed by selectors (``<atlas>:tpl-<label>:res-<label>``)."""
     bids_database_dir = None
     """Path to the directory containing SQLite database indices for the input BIDS dataset."""
     bids_description_hash = None
@@ -446,8 +454,6 @@ class execution(_Config):
     """List of participant identifiers that are to be preprocessed."""
     processing_list = []
     """List of (dwi_file, corresponding_anat) that need to be processed."""
-    recon_spec_aux_files = None
-    """Path to a directory containing auxiliary files for the reconstruction pipeline."""
     session_id = None
     """List of session identifiers that are to be preprocessed"""
     templateflow_home = _templateflow_home
@@ -473,7 +479,6 @@ class execution(_Config):
         'layout',
         'log_dir',
         'output_dir',
-        'recon_spec_aux_files',
         'templateflow_home',
         'work_dir',
     )
@@ -527,18 +532,21 @@ class execution(_Config):
             cls.bids_database_dir = _db_path
         cls.layout = cls._layout
         if cls.bids_filters:
+            import re
+
             from bids.layout import Query
 
             def _process_value(value):
-                """Convert string with "Query" in it to Query object."""
+                """Convert a serialized Query (e.g., "<Query.NONE: 1>") to a Query object."""
                 if isinstance(value, list):
                     return [_process_value(val) for val in value]
-                else:
-                    return (
-                        getattr(Query, value[7:-4])
-                        if not isinstance(value, Query) and 'Query' in value
-                        else value
-                    )
+
+                if isinstance(value, str) and (
+                    match := re.fullmatch(r'<Query\.(\w+): \d+>', value)
+                ):
+                    return Query[match.group(1)]
+
+                return value
 
             # unserialize pybids Query enum values
             for acq, filters in cls.bids_filters.items():
@@ -564,9 +572,6 @@ class execution(_Config):
         if cls.atlases:
             dataset_links['atlas'] = cls.output_dir / 'atlases'
 
-        if cls.recon_spec_aux_files:
-            dataset_links['aux'] = cls.recon_spec_aux_files
-
         dataset_links = cls.datasets.copy()
         cls.dataset_links = dataset_links
 
@@ -590,16 +595,25 @@ class workflow(_Config):
 
     b0_threshold = None
     """Any value in the .bval file less than this will be considered a b=0 image."""
-    infant = False
-    """Configure pipelines specifically for infant brains"""
     input_type = None
     """Specifies which pipeline was used to preprocess data in ``bids_dir``."""
     recon_spec = None
     """Recon workflow specification."""
-    output_resolution = None
-    """Isotropic voxel size for outputs."""
+    output_spaces = None
+    """Canonical ``--output-spaces`` tokens, as a list of strings. ``None`` means the
+    default, ``MNI152NLin2009cAsym``."""
     qsirecon_suffixes = []
     """List of reconstruction workflow names, derived from the recon_spec."""
+
+    @classmethod
+    def output_space_specs(cls):
+        """Parse :attr:`output_spaces` into :class:`~qsirecon.utils.spaces.SpaceSpec` objects.
+
+        There is one spec per requested space and resolution, in the order given.
+        """
+        from .utils.spaces import DEFAULT_OUTPUT_SPACES, parse_output_spaces
+
+        return parse_output_spaces(cls.output_spaces or DEFAULT_OUTPUT_SPACES)
 
     @classmethod
     def init(cls):

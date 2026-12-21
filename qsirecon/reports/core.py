@@ -85,17 +85,17 @@ def generate_reports(
     errors = []
     bootstrap_file = data.load('reports-spec.yml') if bootstrap_file is None else bootstrap_file
 
-    bids_filters = config.execution.bids_filters or {}
     for subject_label in config.execution.participant_label:
         subject_id = subject_label.removeprefix('sub-')
 
-        # Extract session IDs from the processed DWIs
-        sessions = config.execution.layout.get_sessions(
-            subject=subject_label,
-            session=config.execution.session_id or Query.OPTIONAL,
-            suffix='dwi',
-            **bids_filters.get('dwi', {}),
-        )
+        # Extract session IDs from the processed DWIs.
+        # The processing list already reflects --session-id and the BIDS filters.
+        sessions = []
+        for dwi_file, _ in config.execution.processing_list:
+            session = dwi_file.entities.get('session')
+            if dwi_file.entities['subject'] == subject_id and session and session not in sessions:
+                sessions.append(session)
+
         if output_level == 'session' and not sessions:
             report_dir = output_dir
             output_level = 'subject'

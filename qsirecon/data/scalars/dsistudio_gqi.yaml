@@ -87,39 +87,3 @@ rdi_file:
         param: rdi
     metadata:
         Description: Restricted Diffusion Imaging from a GQI fit. Indexes the the total amount of restricted diffusion regardless of orientation.
-txx_file:
-    bids:
-        model: tensor
-        param: txx
-    metadata:
-        Description: Tensor fit txx
-txy_file:
-    bids:
-        model: tensor
-        param: txy
-    metadata:
-        Description: Tensor fit txy
-txz_file:
-    bids:
-        model: tensor
-        param: txz
-    metadata:
-        Description: Tensor fit txz
-tyy_file:
-    bids:
-        model: tensor
-        param: tyy
-    metadata:
-        Description: Tensor fit tyy
-tyz_file:
-    bids:
-        model: tensor
-        param: tyz
-    metadata:
-        Description: Tensor fit tyz
-tzz_file:
-    bids:
-        model: tensor
-        param: tzz
-    metadata:
-        Description: Tensor fit tzz

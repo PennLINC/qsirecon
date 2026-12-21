@@ -7,7 +7,13 @@ ARG TAG_DSISTUDIO=26.1.2
 ARG TAG_DSISTUDIOCHEN=26.7.1
 ARG TAG_AFNI=AFNI_25.2.09
 ARG TAG_TORTOISE=26.1.3
-ARG TAG_TORTOISECUDA=26.1.3
+ARG TAG_TRXVIZ=0.6.0
+# sha256 of TRXViz-linux-legacy.tar.gz (built on Debian 11, glibc 2.31) for TAG_TRXVIZ
+ARG TRXVIZ_SHA256=c8a4bbd1277f4e543aa54dcf8230ca4a11b8cd7f1ec6180481426abc2473f8be
+ARG REV_TRX_SHAPE=e979dae77aa8cee66dd88e65389a9572eafd5f46
+ARG TAG_ATLASPACK=0.2.0
+# sha256 of atlaspack-${TAG_ATLASPACK}.tar.gz, from the release's SHA256SUMS asset
+ARG ATLASPACK_SHA256=c06657d97bfbf26bcb3cf36252c3086bd7441f8e633e1d7b2d8f1fbff1a27719
 
 FROM pennlinc/qsiprep-freesurfer:${TAG_FREESURFER} AS build_freesurfer
 FROM pennlinc/qsiprep-ants:${TAG_ANTS} AS build_ants
@@ -17,12 +23,31 @@ FROM pennlinc/qsiprep-dsistudio:${TAG_DSISTUDIO} AS build_dsistudio
 FROM pennlinc/qsiprep-dsistudio-chen:${TAG_DSISTUDIOCHEN} AS build_dsistudio_chen
 FROM afni/afni_make_build:${TAG_AFNI} AS build_afni
 FROM pennlinc/qsiprep-drbuddi:${TAG_TORTOISE} AS build_tortoise
-FROM pennlinc/qsiprep-drbuddicuda:${TAG_TORTOISECUDA} AS build_tortoisecuda
-FROM nvidia/cuda:12.2.2-runtime-ubuntu22.04 AS base
+
+# Build against a glibc older than the runtime image's Ubuntu 22.04 glibc.
+FROM rust:1.96.0-bullseye AS build_trx_shape
+ARG REV_TRX_SHAPE
+# The pinned HDF5 source needs CMake >= 3.26, newer than Bullseye provides.
+ARG CMAKE_SHA256=5a1133ff103c71eb5120e2cc3de922733e7d8a26a98ae716397e8676adb367bf
+RUN curl -fsSL -o /tmp/cmake.tar.gz \
+       https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz \
+    && echo "${CMAKE_SHA256}  /tmp/cmake.tar.gz" | sha256sum -c - \
+    && mkdir -p /opt/cmake \
+    && tar -xzf /tmp/cmake.tar.gz -C /opt/cmake --strip-components=1 \
+    && rm /tmp/cmake.tar.gz
+ENV PATH="/opt/cmake/bin:$PATH"
+RUN cargo install --locked --git https://github.com/PennLINC/trx-shape.git \
+    --rev "${REV_TRX_SHAPE}" --root /opt/trx-shape
+
+# QSIRecon has no GPU code path, so the image starts from plain Ubuntu, not a CUDA image.
+FROM ${BASE_IMAGE} AS base
+
+COPY --from=build_trx_shape /opt/trx-shape/bin/trx-shape /usr/local/bin/trx-shape
+RUN trx-shape --version
 
 COPY --from=build_ants /opt/ants /opt/ants
 ENV ANTSPATH="/opt/ants/bin" \
-    LD_LIBRARY_PATH="/opt/ants/lib:$LD_LIBRARY_PATH" \
+    LD_LIBRARY_PATH="/opt/ants/lib" \
     PATH="$PATH:/opt/ants/bin"
 
 ENV DSI_STUDIO_DEPS="libqt5charts5 libqt5opengl5 libqt5svg5 libqt5gui5 libqt5widgets5 libqt5sql5 libqt5network5" \
@@ -34,7 +59,25 @@ COPY --from=build_mrtrix3 /opt/mrtrix3-latest /opt/mrtrix3-latest
 COPY --from=build_3tissue /opt/3Tissue /opt/3Tissue
 ENV PATH="$PATH:/opt/mrtrix3-latest/bin:/opt/3Tissue/bin"
 
-COPY --from=build_freesurfer /opt/freesurfer /opt/freesurfer
+# FreeSurfer's programs and MINC tools only. The Synth* models in /opt/freesurfer/models (1.9 GB)
+# are left out, and so are mri_synthseg and mri_synthstrip, which use them: those scripts also
+# need FreeSurfer's Python environment, which the image does not have.
+COPY --link --from=build_freesurfer /opt/freesurfer/sources.csh /opt/freesurfer/
+COPY --link --from=build_freesurfer /opt/freesurfer/lib /opt/freesurfer/lib
+COPY --link --from=build_freesurfer /opt/freesurfer/mni /opt/freesurfer/mni
+COPY --link --from=build_freesurfer \
+    /opt/freesurfer/bin/lta_convert \
+    /opt/freesurfer/bin/lta_diff \
+    /opt/freesurfer/bin/mri_binarize \
+    /opt/freesurfer/bin/mri_convert \
+    /opt/freesurfer/bin/mri_normalize \
+    /opt/freesurfer/bin/mri_nu_correct.mni \
+    /opt/freesurfer/bin/mri_rigid_register \
+    /opt/freesurfer/bin/mri_robust_register \
+    /opt/freesurfer/bin/mri_robust_template \
+    /opt/freesurfer/bin/mri_segstats \
+    /opt/freesurfer/bin/mris_calc \
+    /opt/freesurfer/bin/
 ENV FSL_DIR="/opt/conda/envs/fslqsirecon" \
     OS="Linux" \
     FS_OVERRIDE=0 \
@@ -51,7 +94,6 @@ ENV SUBJECTS_DIR="$FREESURFER_HOME/subjects" \
 ENV PERL5LIB="$MINC_LIB_DIR/perl5/5.8.5" \
     MNI_PERL5LIB="$MINC_LIB_DIR/perl5/5.8.5" \
     PATH="$FREESURFER_HOME/bin:$FREESURFER_HOME/tktools:$MINC_BIN_DIR:$PATH"
-RUN chmod a+rx /opt/freesurfer/bin/mri_synthseg /opt/freesurfer/bin/mri_synthstrip
 
 COPY --link --from=build_afni \
     /opt/afni/install/libf2c.so \
@@ -83,7 +125,6 @@ ENV PATH="$PATH:/usr/local/bin" \
 
 COPY --from=build_tortoise /src/TORTOISEV4/bin /src/TORTOISEV4/bin
 COPY --from=build_tortoise /src/TORTOISEV4/settings /src/TORTOISEV4/settings
-COPY --from=build_tortoisecuda /src/TORTOISEV4/bin/*cuda /src/TORTOISEV4/bin/
 ENV PATH="$PATH:/src/TORTOISEV4/bin"
 
 RUN useradd -m -s /bin/bash -G users qsirecon
@@ -121,13 +162,13 @@ RUN apt-get update -qq \
            libxm4 \
            libxmu6 \
            libxt6 \
+           mesa-vulkan-drivers \
            netpbm \
            pandoc \
            perl \
            tcsh \
            unzip \
            xfonts-base \
-           xvfb \
            xz-utils \
            zlib1g \
            ${DSI_STUDIO_DEPS} \
@@ -137,6 +178,20 @@ RUN apt-get update -qq \
 COPY --from=build_dsistudio /opt/dsi-studio /opt/dsi-studio
 COPY --from=build_dsistudio_chen /opt/dsi-studio/dsi_studio_64 /opt/dsi-studio-chen
 RUN mv /opt/dsi-studio-chen/dsi_studio /opt/dsi-studio/dsi_studio_chen
+
+# TRXViz's headless renderer draws the ODF and peak report figures. It needs no X server,
+# but it does need Vulkan: its GL fallback lacks the storage buffers the glyph shaders use.
+# mesa-vulkan-drivers provides lavapipe, a CPU Vulkan driver, for machines without a GPU.
+ARG TAG_TRXVIZ
+ARG TRXVIZ_SHA256
+RUN mkdir -p /opt/trxviz \
+    && curl -fsSL -o /tmp/trxviz.tar.gz \
+       "https://github.com/tee-ar-ex/TRXViz/releases/download/${TAG_TRXVIZ}/TRXViz-linux-legacy.tar.gz" \
+    && echo "${TRXVIZ_SHA256}  /tmp/trxviz.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/trxviz.tar.gz -C /opt/trxviz trxviz-cli \
+    && rm /tmp/trxviz.tar.gz \
+    && /opt/trxviz/trxviz-cli --help > /dev/null
+ENV PATH="/opt/trxviz:$PATH"
 
 WORKDIR /opt/art
 ENV PATH="/opt/art/bin:$PATH"
@@ -163,9 +218,13 @@ RUN if [ -f /usr/lib/x86_64-linux-gnu/libQt5Core.so.5 ]; then \
       strip --remove-section=.note.ABI-tag /usr/lib/x86_64-linux-gnu/libQt5Core.so.5; \
     fi && ldconfig
 
-# Download atlases from AtlasPack (stored in tar.gz file on Box)
+# Download atlases from AtlasPack (BIDS-Atlas dataset published as a GitHub release asset)
+ARG TAG_ATLASPACK
+ARG ATLASPACK_SHA256
 RUN mkdir -p "/home/qsirecon/.cache/qsirecon" && \
-    curl -o AtlasPack.tar.gz -sSL "https://upenn.box.com/shared/static/0gxdoe77tuih5p9ainn4utdqj3kcq7p1.tar.gz" && \
+    curl -fsSL -o AtlasPack.tar.gz \
+        "https://github.com/PennLINC/AtlasPack/releases/download/${TAG_ATLASPACK}/atlaspack-${TAG_ATLASPACK}.tar.gz" && \
+    echo "${ATLASPACK_SHA256}  AtlasPack.tar.gz" | sha256sum -c - && \
     tar -xzf AtlasPack.tar.gz && \
     mv AtlasPack "/home/qsirecon/.cache/qsirecon/AtlasPack" && \
     rm AtlasPack.tar.gz

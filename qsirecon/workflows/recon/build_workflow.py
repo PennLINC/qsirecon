@@ -11,10 +11,12 @@ from ... import config
 from ...interfaces.interchange import default_input_set, recon_workflow_input_fields
 from ...interfaces.qc_maps import DEFAULT_QC_MAPS, find_qsiprep_qc_maps, usable_qc_maps
 from .amico import init_amico_noddi_fit_wf
+from .bundle_shape import init_bundle_shape_wf
 from .converters import init_fod_fib_wf, init_mif_to_fibgz_wf, init_qsirecon_to_fsl_wf
 from .dipy import (
     init_dipy_brainsuite_shore_recon_wf,
     init_dipy_dki_recon_wf,
+    init_dipy_force_recon_wf,
     init_dipy_mapmri_recon_wf,
 )
 from .dsi_studio import (
@@ -55,6 +57,92 @@ def _check_repeats(nodelist):
         raise Exception
 
 
+def _check_tractseg_inputs(workflow_spec):
+    """Make sure every TractSeg node gets white matter FODs from an MRtrix3 csd node.
+
+    Other upstream nodes, and csd nodes that only estimate response functions,
+    never fill in ``fod_sh_mif``, so the TractSeg node would fail mid-run.
+    """
+    nodes = {node_spec.get('name'): node_spec for node_spec in workflow_spec['nodes']}
+    for node_spec in workflow_spec['nodes']:
+        if node_spec.get('software') != 'TractSeg':
+            continue
+
+        upstream = nodes.get(node_spec.get('input', 'qsirecon'))
+        if (
+            upstream is None
+            or upstream.get('software') != 'MRTrix3'
+            or upstream.get('action') != 'csd'
+            or not upstream.get('parameters', {}).get('fod')
+        ):
+            raise ValueError(
+                f'TractSeg node "{node_spec.get("name")}" needs white matter FODs, so its '
+                '"input" must be an MRtrix3 "csd" node with "fod" parameters.'
+            )
+
+
+def _check_bundle_map_input(workflow, node_spec):
+    """Raise an error if a bundle_map node's input does not provide streamlines for each bundle.
+
+    Nodes are connected by matching field names, so without this check the mapper would get
+    no bundles and write empty tables.
+    """
+    input_name = node_spec.get('input', 'qsirecon')
+    provided = set()
+    if input_name != 'qsirecon':
+        provided = set(workflow.get_node(f'{input_name}.outputnode').outputs.get())
+
+    missing = sorted({'tck_files', 'bundle_names'} - provided)
+    if missing:
+        raise ValueError(
+            f'Node {node_spec["name"]} (action "bundle_map") maps scalars to the streamlines of '
+            f'each bundle, but its input, {input_name}, does not provide {" or ".join(missing)}. '
+            'Use a node that writes streamlines for each bundle, such as DSI Studio autotrack. '
+            'MPAT computes density maps instead of streamlines, so it is not supported.'
+        )
+
+
+def _inherit_bundle_shape_suffix(nodes):
+    """Write bundle shape derivatives to the tractography node's derivative dataset."""
+    specs = {node['name']: node for node in nodes if 'name' in node}
+    for node in nodes:
+        if node.get('action') != 'bundle_shape':
+            continue
+        upstream = specs.get(node.get('input'))
+        if upstream is None:
+            raise ValueError(
+                f'Bundle shape node {node["name"]!r} needs the name of a bundle tractography '
+                'node as its "input".'
+            )
+        suffix = upstream.get('qsirecon_suffix')
+        if not suffix or node.get('qsirecon_suffix', suffix) != suffix:
+            raise ValueError(
+                f'Bundle shape node {node["name"]!r} must use the same non-empty '
+                '"qsirecon_suffix" as its bundle tractography input node.'
+            )
+        node['qsirecon_suffix'] = suffix
+
+
+def _check_bundle_shape_input(workflow, node_spec, upstream_spec):
+    """Check for bundle streamlines and request the segmented tractogram from pyAFQ."""
+    input_name = upstream_spec['name']
+    fields = workflow.get_node(f'{input_name}.outputnode').outputs.get()
+    if 'bundle_tractogram' in fields:
+        workflow.get_node(f'{input_name}.run_afq').inputs.export_bundle_tractogram = True
+        return
+
+    if {'tck_files', 'bundle_names'} <= fields.keys() and (
+        upstream_spec.get('software') != 'TractSeg'
+        or f'{input_name}.run_tracking' in workflow.list_node_names()
+    ):
+        return
+    raise ValueError(
+        f'Bundle shape node {node_spec["name"]!r} needs per-bundle streamlines from its '
+        f'input {input_name!r}. Use pyAFQ, DSI Studio autotrack, or TractSeg with tracking '
+        'enabled.'
+    )
+
+
 def init_dwi_recon_workflow(
     workflow_spec,
     inputs_dict,
@@ -82,6 +170,9 @@ def init_dwi_recon_workflow(
     workflow_spec = deepcopy(workflow_spec)
     if 'dwi_file' in inputs_dict:
         workflow_spec = _drop_unavailable_qc_nodes(workflow_spec, inputs_dict['dwi_file'])
+
+    _check_tractseg_inputs(workflow_spec)
+    _inherit_bundle_shape_suffix(workflow_spec['nodes'])
     # Read nodes from workflow spec, make sure we can implement them
     nodes_to_add = []
     workflow_metadata_nodes = {}
@@ -135,6 +226,12 @@ def init_dwi_recon_workflow(
                     f'Node {node_name} requires scalars from {scalar_source}, '
                     f'but {scalar_source} is not in the workflow'
                 )
+
+        if node_spec['action'] == 'bundle_map':
+            _check_bundle_map_input(workflow, node_spec)
+        elif node_spec['action'] == 'bundle_shape':
+            upstream_spec = workflow_metadata_nodes[node_spec['input']].inputs.input_metadata
+            _check_bundle_shape_input(workflow, node_spec, upstream_spec)
 
         # If there is no input specified OR if "qsirecon", there are no upstream nodes
         if node_spec.get('input', 'qsirecon') == 'qsirecon':
@@ -263,10 +360,6 @@ def workflow_from_spec(inputs_dict, node_spec):
             config.loggers.workflow.warning('overwriting scalars_from in parameters')
         parameters['scalars_from'] = node_spec['scalars_from']
 
-    if config.execution.skip_odf_reports:
-        config.loggers.workflow.info('skipping ODF plots for %s', node_name)
-        parameters['plot_reports'] = False
-
     if node_name is None:
         raise Exception(f'Node {node_spec} must have a "name" attribute')
     kwargs = {
@@ -315,6 +408,8 @@ def workflow_from_spec(inputs_dict, node_spec):
             return init_dipy_mapmri_recon_wf(**kwargs)
         if node_spec['action'] == 'DKI_reconstruction':
             return init_dipy_dki_recon_wf(**kwargs)
+        if node_spec['action'] == 'FORCE_reconstruction':
+            return init_dipy_force_recon_wf(**kwargs)
 
     # AMICO operations
     elif software == 'AMICO':
@@ -332,9 +427,21 @@ def workflow_from_spec(inputs_dict, node_spec):
         if node_spec['action'] == 'pyafq_tractometry':
             return init_pyafq_wf(**kwargs)
 
+    elif software == 'MPAT':
+        from .mpat import init_mpat_wf
+
+        if node_spec['action'] == 'tractography':
+            return init_mpat_wf(**kwargs)
+
     elif software == 'TORTOISE':
         if node_spec['action'] == 'estimate':
             return init_tortoise_estimator_wf(**kwargs)
+
+    elif software == 'TractSeg':
+        if node_spec['action'] == 'tract_segmentation':
+            from .tractseg import init_tractseg_wf
+
+            return init_tractseg_wf(**kwargs)
 
     # qsirecon operations
     else:
@@ -352,6 +459,8 @@ def workflow_from_spec(inputs_dict, node_spec):
             return init_steinhardt_order_param_wf(**kwargs)
         if node_spec['action'] == 'bundle_map':
             return init_scalar_to_bundle_wf(**kwargs)
+        if node_spec['action'] == 'bundle_shape':
+            return init_bundle_shape_wf(**kwargs)
         if node_spec['action'] == 'template_map':
             return init_scalar_to_template_wf(**kwargs)
         if node_spec['action'] == 'test_workflow':

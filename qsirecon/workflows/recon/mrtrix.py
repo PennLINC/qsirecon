@@ -11,6 +11,7 @@ To keep threading consistent between nipype and mrtrix, the
 """
 
 import logging
+import os
 
 import nipype.interfaces.utility as niu
 import nipype.pipeline.engine as pe
@@ -30,10 +31,11 @@ from ...interfaces.mrtrix import (
     SS3TEstimateFOD,
     TckGen,
 )
-from ...interfaces.reports import CLIReconPeaksReport, ConnectivityReport
+from ...interfaces.reports import ConnectivityReport, ReconPeaksReport
 from ...interfaces.utils import LoadResponseFunctions
 from ...utils.bids import clean_datasinks
 from ...utils.misc import remove_non_alphanumeric
+from .utils import connect_anat_underlay
 
 LOGGER = logging.getLogger('nipype.interface')
 MULTI_RESPONSE_ALGORITHMS = ('dhollander', 'msmt_5tt')
@@ -126,8 +128,18 @@ def init_mrtrix_csd_recon_wf(inputs_dict, name='mrtrix_recon', qsirecon_suffix='
 
     response['algorithm'] = response_algorithm
     response['nthreads'] = omp_nthreads
+
+    # The FOD algorithm determines whether GM and CSF responses are needed.
+    # Response estimation-only workflows (no "fod" section) keep all three tissues.
+    fod = params.get('fod', {})
+    fod_algorithm = fod.get('algorithm', 'msmt_csd')
+    using_multitissue = (not fod) or fod_algorithm in ('ss3t', 'msmt_csd')
+
+    # Precomputed single-tissue CSD only has a WM response.
+    wm_only = response_algorithm == 'precomputed' and not using_multitissue
+
     tissue_str = 'Multi-tissue '
-    if response_algorithm == 'csd':
+    if response_algorithm == 'csd' or wm_only:
         tissue_str = 'Single-tissue '
 
     LOGGER.info('Response configuration: %s', response)
@@ -161,21 +173,35 @@ def init_mrtrix_csd_recon_wf(inputs_dict, name='mrtrix_recon', qsirecon_suffix='
         )
         method_5tt = None
 
+        # Fail at build time, rather than mid-run, if the spec is missing files
+        # or uses relative paths.
+        required_keys = ('wm_txt', 'gm_txt', 'csf_txt') if using_multitissue else ('wm_txt',)
+        for key in required_keys:
+            if not response.get(key):
+                raise ValueError(
+                    f'Precomputed responses in node "{name}" require "{key}" '
+                    f'for the {fod_algorithm} FOD algorithm.'
+                )
+
+            if not os.path.isabs(response[key]):
+                raise ValueError(
+                    f'Precomputed response function "{key}: {response[key]}" in node '
+                    f'"{name}" must be an absolute path.'
+                )
+
         load_response_functions = pe.Node(
             LoadResponseFunctions(
                 wm_file=response['wm_txt'],
-                gm_file=response.get('gm_txt', None),
-                csf_file=response.get('csf_txt', None),
-                using_multitissue=True,
-                input_dir=config.execution.recon_spec_aux_files,
+                gm_file=response.get('gm_txt', None) if using_multitissue else None,
+                csf_file=response.get('csf_txt', None) if using_multitissue else None,
+                using_multitissue=using_multitissue,
             ),
             name='load_response_functions',
         )
+        response_fields = ['wm_txt', 'gm_txt', 'csf_txt'] if using_multitissue else ['wm_txt']
         workflow.connect([
             (load_response_functions, response_buffer, [
-                ('wm_txt', 'wm_txt'),
-                ('gm_txt', 'gm_txt'),
-                ('csf_txt', 'csf_txt'),
+                (field, field) for field in response_fields
             ]),
         ])  # fmt:skip
     else:
@@ -229,7 +255,8 @@ def init_mrtrix_csd_recon_wf(inputs_dict, name='mrtrix_recon', qsirecon_suffix='
         )
         workflow.connect([(outputnode, ds_wm_txt, [('wm_txt', 'in_file')])])
 
-        # Unused for FOD estimation if using_multitissue is False
+    # Unused for FOD estimation if using_multitissue is False
+    if qsirecon_suffix and not wm_only:
         ds_gm_txt = pe.Node(
             DerivativesDataSink(
                 dismiss_entities=('desc',),
@@ -263,16 +290,13 @@ def init_mrtrix_csd_recon_wf(inputs_dict, name='mrtrix_recon', qsirecon_suffix='
         workflow.connect([(outputnode, ds_csf_txt, [('csf_txt', 'in_file')])])
 
     # FOD estimation
-    fod = params.get('fod', {})
     if not fod:
         # For response estimation-only workflows, do not estimate FOD
         return clean_datasinks(workflow, qsirecon_suffix)
 
-    fod_algorithm = fod.get('algorithm', 'msmt_csd')
     fod['algorithm'] = fod_algorithm
     fod['nthreads'] = omp_nthreads
     LOGGER.info('Using %d threads in MRtrix3', omp_nthreads)
-    using_multitissue = fod_algorithm in ('ss3t', 'msmt_csd')
 
     # Intensity normalize?
     run_mtnormalize = params.get('mtnormalize', True) and using_multitissue
@@ -341,7 +365,7 @@ MRtrix3Tissue (https://3Tissue.github.io), a fork of MRtrix3 (@mrtrix3)."""
     if not config.execution.skip_odf_reports:
         # Make a visual report of the model
         plot_peaks = pe.Node(
-            CLIReconPeaksReport(),
+            ReconPeaksReport(),
             name='plot_peaks',
             n_procs=omp_nthreads,
         )
@@ -362,9 +386,10 @@ MRtrix3Tissue (https://3Tissue.github.io), a fork of MRtrix3 (@mrtrix3)."""
             ]),
             (plot_peaks, ds_report_peaks, [('peak_report', 'in_file')]),
         ])  # fmt:skip
+        connect_anat_underlay(workflow, inputnode, plot_peaks, inputs_dict)
 
         # Plot targeted regions
-        if inputs_dict['has_qsiprep_t1w_transforms']:
+        if inputs_dict.get('has_odf_rois'):
             ds_report_odfs = pe.Node(
                 DerivativesDataSink(
                     desc='wmFOD',
@@ -497,8 +522,12 @@ def init_global_tractography_wf(inputs_dict, name='mrtrix_recon', qsirecon_suffi
 
 
     """
-    workflow = pe.Workflow(name=name)
-    workflow.__desc__ = "Global tractography was performed using MRtrix3's 'tckglobal' command."
+    workflow = Workflow(name=name)
+    suffix_str = f' (outputs written to qsirecon-{qsirecon_suffix})' if qsirecon_suffix else ''
+    workflow.__desc__ = (
+        f'\n\n#### MRtrix3 Global Tractography{suffix_str}\n\n'
+        "Global tractography was performed with MRtrix3's tckglobal command [@mrtrix3]. "
+    )
 
     inputnode = pe.Node(
         niu.IdentityInterface(
@@ -615,8 +644,7 @@ def init_mrtrix_tractography_wf(
 
 
     """
-    workflow = pe.Workflow(name=name)
-    workflow.__desc__ = "Tractography was performed using MRtrix3's 'tckgen' command."
+    workflow = Workflow(name=name)
 
     inputnode = pe.Node(
         niu.IdentityInterface(fields=recon_workflow_input_fields + ['fod_sh_mif']),
@@ -636,6 +664,24 @@ def init_mrtrix_tractography_wf(
     use_5tt = params.get('use_5tt', False)
     sift_params = params.get('sift2', {})
     sift_params['nthreads'] = omp_nthreads
+
+    suffix_str = f' (outputs written to qsirecon-{qsirecon_suffix})' if qsirecon_suffix else ''
+    algorithm_str = (
+        f' with the {tracking_params["algorithm"]} algorithm'
+        if tracking_params.get('algorithm')
+        else ''
+    )
+    count_str = (
+        f', selecting {int(float(tracking_params["select"])):,} streamlines'
+        if tracking_params.get('select')
+        else ''
+    )
+    workflow.__desc__ = (
+        f'\n\n#### MRtrix3 Tractography{suffix_str}\n\n'
+        f"Tractography was performed with MRtrix3's tckgen command [@mrtrix3]{algorithm_str}"
+        f'{count_str}.'
+    )
+
     tracking = pe.Node(TckGen(**tracking_params), name='tractography', n_procs=omp_nthreads)
     workflow.connect([
         (inputnode, tracking, [
@@ -645,22 +691,41 @@ def init_mrtrix_tractography_wf(
         (tracking, outputnode, [('out_file', 'tck_file')]),
     ])  # fmt:skip
 
-    # Which 5tt image should be used?
-    method_5tt = params.get('method_5tt', 'hsvs')
-    if method_5tt == 'fast':
-        method_5tt = 'hsvs'
-
     if use_5tt:
-        workflow.__desc__ += ' 5TT image was used for tractography.'
+        # The act_file inputs are optional, so without these checks a missing 5tt image would
+        # silently result in tractography without anatomical constraints.
+        method_5tt = params.get('method_5tt', 'hsvs')
+        if method_5tt == 'fast':
+            raise ValueError(
+                f'Node "{name}" requests anatomically constrained tractography (ACT) with a '
+                'FAST-based 5tt image (method_5tt: fast), which QSIRecon cannot create. '
+                'Use an ACT-hsvs recon spec (requires --fs-subjects-dir) for ACT, or a noACT '
+                'recon spec for tractography without anatomical constraints. '
+                'In a custom recon spec, set "method_5tt: hsvs" and list "mrtrix_5tt_hsvs" in the '
+                '"anatomical" section.'
+            )
 
-        if method_5tt == 'hsvs':
-            connect_5tt = 'qsiprep_5tt_hsvs'
-        else:
-            raise Exception(f'Unrecognized 5tt method: {method_5tt}')
+        if method_5tt != 'hsvs':
+            raise ValueError(f'Unrecognized 5tt method: {method_5tt}')
+
+        if not inputs_dict.get('has_qsiprep_5tt_hsvs', False):
+            raise ValueError(
+                f'Node "{name}" requests anatomically constrained tractography (use_5tt: true), '
+                'but no HSVS 5tt image will be available. '
+                'Add "mrtrix_5tt_hsvs" to the "anatomical" section of the recon spec and provide '
+                'FreeSurfer data with --fs-subjects-dir, or set "use_5tt: false".'
+            )
+
+        connect_5tt = 'qsiprep_5tt_hsvs'
+        workflow.__desc__ += (
+            ' Tracking was anatomically constrained [ACT, @smith2012anatomically] by a '
+            'five-tissue-type image from hybrid surface and volume segmentation '
+            '[HSVS, @smith2020hybrid].'
+        )
         workflow.connect(inputnode, connect_5tt, tracking, 'act_file')
 
     if use_sift2:
-        workflow.__desc__ += ' SIFT2 weights were calculated.'
+        workflow.__desc__ += ' Streamline weights were calculated with SIFT2 [@smith2015sift2].'
 
         tck_sift2 = pe.Node(SIFT2(**sift_params), name='tck_sift2', n_procs=omp_nthreads)
         workflow.connect([
@@ -736,10 +801,26 @@ def init_mrtrix_connectivity_wf(
             A MATLAB-format file with numerous connectivity matrices for each
             atlas.
     """
-    workflow = pe.Workflow(name=name)
+    workflow = Workflow(name=name)
+    suffix_str = f' (outputs written to qsirecon-{qsirecon_suffix})' if qsirecon_suffix else ''
     workflow.__desc__ = (
-        "Connectivity matrices were calculated using MRtrix3's 'tck2connectome' command."
+        f'\n\n#### MRtrix3 Connectivity{suffix_str}\n\n'
+        'Connectivity matrices were calculated from the streamlines with '
+        "MRtrix3's tck2connectome command [@mrtrix3]."
     )
+    # BuildConnectome passes the SIFT2 weights only for measures that ask for them.
+    weighted_measures = [
+        param_set['measure']
+        for param_set in params.get('tck2connectome', [])
+        if param_set.get('use_sift_weights', False)
+    ]
+    if weighted_measures:
+        workflow.__desc__ += (
+            ' Streamlines were weighted by their SIFT2 weights in the '
+            f'{", ".join(weighted_measures)} matrices, when the tractography computed them.'
+        )
+
+    workflow.__desc__ += ' '
 
     inputnode = pe.Node(
         niu.IdentityInterface(
