@@ -59,6 +59,7 @@ def test_two_tissue_msmt(mrtrix_config, tmp_path, normalize, orders, shell_schem
     outputs = fit.interface._list_outputs()
     assert not isdefined(outputs['gm_odf'])
     assert not isdefined(outputs['gm_odf_metadata'])
+    assert outputs['csf_odf_metadata']['ResponseFunction']['Coefficients'] == [[1], [0.5], [0.1]]
     for tissue, degree in [('wm', 8), ('csf', 0)]:
         encoding = outputs[f'{tissue}_odf_metadata']['OrientationEncoding']
         assert encoding['SphericalHarmonicDegree'] == degree
@@ -171,6 +172,21 @@ def test_precomputed_single_tissue_needs_only_wm(mrtrix_config):
     assert wf.get_node('ds_wm_txt') is not None
     assert wf.get_node('ds_gm_txt') is None
     assert wf.get_node('ds_csf_txt') is None
+
+
+def test_single_shell_response_metadata(mrtrix_config, tmp_path):
+    """Infer the WM harmonic degree from one row of coefficients when max_sh is unset."""
+    wm_txt = tmp_path / 'wm.txt'
+    wm_txt.write_text('500 -200 60 -10 2\n')
+    dwi = tmp_path / 'dwi.mif'
+    dwi.touch()
+    wf = _build_precomputed_wf('csd', {'wm_txt': str(wm_txt)})
+    fit = wf.get_node('estimate_fod')
+    fit.inputs.in_file = str(dwi)
+    fit.inputs.wm_txt = str(wm_txt)
+    metadata = fit.interface._list_outputs()['wm_odf_metadata']
+    assert metadata['OrientationEncoding']['SphericalHarmonicDegree'] == 8
+    assert metadata['ResponseFunction']['Coefficients'] == [[500, -200, 60, -10, 2]]
 
 
 def test_precomputed_multi_tissue_needs_all_tissues(mrtrix_config):

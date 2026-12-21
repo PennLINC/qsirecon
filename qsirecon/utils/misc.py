@@ -83,7 +83,5 @@ def mrtrix_response_function_to_bids(response_function_file):
     """Load a response function from MRtrix3 and convert to JSON-compatible format."""
     import numpy as np
 
-    response_data = np.loadtxt(response_function_file)
-    if response_data.ndim == 1:
-        return [[value] for value in response_data]
-    return [row.tolist() for row in response_data]
+    # Preserve one row per shell, including single-shell and isotropic responses.
+    return np.loadtxt(response_function_file, ndmin=2).tolist()
