@@ -1,6 +1,6 @@
 # What's New
 
-## 26.1.0rc1 (December 16, 2026)
+## 26.1.0 (December 22, 2026)
 
 ### 🛠 Breaking Changes
 
@@ -16,6 +16,7 @@
 * Add MPAT as a tractography option by @tsalo in https://github.com/PennLINC/qsirecon/pull/433
 * Add a CPU-only TractSeg recon action by @tsalo in https://github.com/PennLINC/qsirecon/pull/459
 * Add `trx-shape` metrics by @smeisler in https://github.com/PennLINC/qsirecon/pull/464
+* Add more configurations for MSMT for infants, make GM and CSF max sh 0 by @smeisler in https://github.com/PennLINC/qsirecon/pull/473
 
 ### 🐛 Bug Fixes
 
@@ -34,6 +35,8 @@
 * Make QSIPrep tissue probability maps optional for pyAFQ by @tsalo in https://github.com/PennLINC/qsirecon/pull/455
 * Stop running ACT pipelines without a 5tt image by @tsalo in https://github.com/PennLINC/qsirecon/pull/451
 * Skip multi-volume images when mapping scalars to templates and bundles by @tsalo in https://github.com/PennLINC/qsirecon/pull/450
+* Make failed nodes fail the run instead of passing or hanging by @tsalo in https://github.com/PennLINC/qsirecon/pull/454
+* Pass voxelwise b-matrices to TORTOISE estimators by @tsalo in https://github.com/PennLINC/qsirecon/pull/472
 
 ### Other Changes
 
@@ -53,8 +56,10 @@
 * Collect methods text from pyAFQ, MPAT, DSI Studio and MRtrix3 workflows by @tsalo in https://github.com/PennLINC/qsirecon/pull/463
 * TractSeg tractography, fix QSIRecon caching, additional tensor outputs that aren't mapped to bundles by @smeisler in https://github.com/PennLINC/qsirecon/pull/462
 * Add TORTOISE RESTORE tensor fitting  by @smeisler in https://github.com/PennLINC/qsirecon/pull/465
+* Summarize QSIPrep QC maps as scalars in bundles, atlases and templates by @mattcieslak in https://github.com/PennLINC/qsirecon/pull/413
+* Keep finished layers when retrying Docker image builds by @tsalo in https://github.com/PennLINC/qsirecon/pull/474
 
-**Full Changelog**: https://github.com/PennLINC/qsirecon/compare/26.0.1...26.1.0rc1
+**Full Changelog**: https://github.com/PennLINC/qsirecon/compare/26.0.1...26.1.0
 
 
 ## 26.0.1 (September 29, 2026)
