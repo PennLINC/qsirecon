@@ -272,9 +272,12 @@ jobs:
                 --build-arg VCS_REF="$(git rev-parse --short HEAD)" .
             }
             build_test_image_with_retry() {
+              # Retries keep the layers that finished, so a failed download does not
+              # repeat the whole build. Only the last attempt starts from scratch, in
+              # case the BuildKit cache itself is the problem.
               e=1 && for i in {1..5}; do
-                if [[ "$i" -gt 1 ]]; then
-                  echo "Test image build failed; pruning BuildKit cache and retrying without cache."
+                if [[ "$i" -eq 5 ]]; then
+                  echo "Test image build failed 4 times; pruning BuildKit cache and retrying without cache."
                   docker builder prune -af || true
                   build_test_image --no-cache && e=0 && break || sleep 15
                 else
@@ -341,9 +344,10 @@ jobs:
                 --build-arg VCS_REF="$(git rev-parse --short HEAD)" \
                 --build-arg VERSION="$THISVERSION" .
             }
+            # As for the test image, only the last attempt discards finished layers.
             e=1 && for i in {1..5}; do
-              if [[ "$i" -gt 1 ]]; then
-                echo "Production image build failed; pruning BuildKit cache and retrying without cache."
+              if [[ "$i" -eq 5 ]]; then
+                echo "Production image build failed 4 times; pruning BuildKit cache and retrying without cache."
                 docker builder prune -af || true
                 build_production_image --no-cache && e=0 && break || sleep 15
               else
