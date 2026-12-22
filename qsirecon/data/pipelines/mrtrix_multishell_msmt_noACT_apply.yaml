@@ -14,8 +14,8 @@ nodes:
             algorithm: msmt_csd
             max_sh:
             - 8
-            - 8
-            - 8
+            - 0
+            - 0
         mtnormalize: true
         # Precomputed response functions are read from these absolute paths.
         # Mount (or copy) your response functions here, or copy this spec

@@ -196,6 +196,13 @@ class GenerateMasked5tt(Generate5tt):
 
 
 class Dwi2ResponseInputSpec(ResponseSDInputSpec):
+    fa = traits.Range(
+        low=0.0,
+        high=1.0,
+        argstr='-fa %g',
+        recon_spec_accessible=True,
+        desc='FA threshold for initial WM separation in dwi2response dhollander',
+    )
     wm_file = File(argstr='%s', position=-3, genfile=True, desc='output WM response text file')
     gm_file = File(argstr='%s', genfile=True, position=-2, desc='output GM response text file')
     csf_file = File(argstr='%s', position=-1, genfile=True, desc='output CSF response text file')
@@ -336,6 +343,12 @@ class MTNormalize(SS3TBase):
 
 
 class EstimateFODInputSpec(MRTrix3BaseInputSpec):
+    include_gm = traits.Bool(
+        True,
+        usedefault=True,
+        recon_spec_accessible=True,
+        desc='Include the gray matter compartment in MSMT-CSD',
+    )
     algorithm = traits.Enum(
         'csd', 'msmt_csd', argstr='%s', position=-8, mandatory=True, desc='FOD algorithm'
     )
@@ -358,8 +371,7 @@ class EstimateFODInputSpec(MRTrix3BaseInputSpec):
         traits.Int,
         argstr='-lmax %s',
         sep=',',
-        desc='maximum harmonic degree of response function - single value for single-shell '
-        'response, list for multi-shell response',
+        desc='Maximum spherical harmonic degree for each output FOD, in tissue order',
     )
     in_dirs = File(
         exists=True,
@@ -406,21 +418,23 @@ class EstimateFOD(MRTrix3Base):
             description = (
                 'Multi-Shell Multi-Tissue (MSMT) Constrained Spherical Deconvolution (CSD)'
             )
-            outputs['gm_odf'] = op.abspath(self._gen_filename('gm_odf'))
+            if self.inputs.include_gm:
+                outputs['gm_odf'] = op.abspath(self._gen_filename('gm_odf'))
+                responses.append(('Gray matter', 'gm'))
             outputs['csf_odf'] = op.abspath(self._gen_filename('csf_odf'))
-            responses.extend(
-                [
-                    ('Gray matter', 'gm'),
-                    ('Cerebrospinal fluid', 'csf'),
-                ]
-            )
+            responses.append(('Cerebrospinal fluid', 'csf'))
             reference_url = (
                 'https://mrtrix.readthedocs.io/en/latest/'
                 'constrained_spherical_deconvolution/multi_shell_multi_tissue_csd.html'
             )
-        for tissue_desc, tissue_type in responses:
+        for index, (tissue_desc, tissue_type) in enumerate(responses):
             response_function = getattr(self.inputs, tissue_type + '_txt')
             response_function_data = mrtrix_response_function_to_bids(response_function)
+            if isdefined(self.inputs.max_sh):
+                degree = self.inputs.max_sh[index]
+            else:
+                # dwi2fod uses the response order up to lmax 8 by default.
+                degree = min(8, 2 * (len(response_function_data[0]) - 1))
 
             outputs[tissue_type + '_odf_metadata'] = {
                 'Model': {
@@ -433,7 +447,7 @@ class EstimateFOD(MRTrix3Base):
                     'EncodingAxis': 3,
                     'Reference': 'xyz',
                     'SphericalHarmonicBasis': 'mrtrix3',
-                    'SphericalHarmonicDegree': self.inputs.max_sh if tissue_type == 'wm' else 0,
+                    'SphericalHarmonicDegree': degree,
                     'Type': 'sh',
                 },
                 'ParameterURL': (
@@ -445,6 +459,8 @@ class EstimateFOD(MRTrix3Base):
         return outputs
 
     def _format_arg(self, name, spec, value):
+        if not self.inputs.include_gm and name in ('gm_odf', 'gm_txt'):
+            return None
         if self.inputs.algorithm == 'csd':
             if name in ('gm_odf', 'gm_txt', 'csf_odf', 'csf_txt'):
                 return ''
